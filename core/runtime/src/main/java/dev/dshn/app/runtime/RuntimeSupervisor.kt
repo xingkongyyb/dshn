@@ -6,6 +6,7 @@ import android.os.Process as AndroidProcess
 import android.system.Os
 import android.system.OsConstants
 import dev.dshn.app.acp.AcpClient
+import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.acp.AcpException
 import dev.dshn.app.acp.McpServerConfig
 import dev.dshn.app.acp.PermissionOutcome
@@ -111,6 +112,7 @@ class RuntimeSupervisor(
     private val crashRestartCount = AtomicInteger(0)
 
     private val activePrompts = ConcurrentHashMap<String, String>() // requestId -> sessionId
+    private val liveAcpSessions = ConcurrentHashMap<String, List<AcpConfigOption>>() // sessionId -> latest configOptions
     private val pendingPermissions = ConcurrentHashMap<String, CompletableDeferred<PermissionOutcome>>()
     private val stopRequested = AtomicBoolean(false)
     private val restartScheduled = AtomicBoolean(false)
@@ -252,6 +254,9 @@ class RuntimeSupervisor(
                 }
             },
             onSessionUpdate = { upd ->
+                if (upd is SessionUpdate.ConfigOptionUpdate && upd.sessionId.isNotBlank()) {
+                    liveAcpSessions[upd.sessionId] = upd.configOptions
+                }
                 // Ordered inline delivery on the ACP stdout reader thread ensures every trailing
                 // session/update reaches :app strictly BEFORE session/prompt completion fires.
                 val raw = serializeSessionUpdate(upd)
@@ -401,6 +406,7 @@ class RuntimeSupervisor(
     }
 
     private fun cleanupProcessHandles() {
+        liveAcpSessions.clear()
         runCatching { acpClient?.close() }
         acpClient = null
         val p = process
@@ -481,6 +487,9 @@ class RuntimeSupervisor(
         val c = requireHealthyClient()
         val effectiveCwd = cwd.ifBlank { "/root" }
         val res = c.newSession(effectiveCwd, mcpServers = deviceBridgeMcpConfig())
+        if (res.sessionId.isNotBlank()) {
+            liveAcpSessions[res.sessionId] = res.configOptions
+        }
         return buildJsonObject {
             put("sessionId", res.sessionId)
             put("configOptions", Json.parseToJsonElement(json.encodeToString(res.configOptions)))
@@ -489,12 +498,40 @@ class RuntimeSupervisor(
 
     suspend fun resumeSession(sessionId: String, cwd: String): String {
         val c = requireHealthyClient()
+        // DSH ACP rejects `session/resume` with "session is already active" for sessions still
+        // alive in this runtime process. Re-attach immediately using cached per-session options.
+        val cachedLiveConfig = liveAcpSessions[sessionId]
+        if (cachedLiveConfig != null) {
+            return buildJsonObject {
+                put("sessionId", sessionId)
+                put("alreadyActive", true)
+                put("configOptions", Json.parseToJsonElement(json.encodeToString(cachedLiveConfig)))
+            }.toString()
+        }
         val effectiveCwd = cwd.ifBlank { "/root" }
-        val res = c.resumeSession(sessionId, effectiveCwd, mcpServers = deviceBridgeMcpConfig())
-        return buildJsonObject {
-            put("sessionId", res.sessionId)
-            put("configOptions", Json.parseToJsonElement(json.encodeToString(res.configOptions)))
-        }.toString()
+        return try {
+            val res = c.resumeSession(sessionId, effectiveCwd, mcpServers = deviceBridgeMcpConfig())
+            if (res.sessionId.isNotBlank()) {
+                liveAcpSessions[res.sessionId] = res.configOptions
+            }
+            buildJsonObject {
+                put("sessionId", res.sessionId)
+                put("configOptions", Json.parseToJsonElement(json.encodeToString(res.configOptions)))
+            }.toString()
+        } catch (err: AcpException) {
+            if (isSessionAlreadyActiveError(err.message)) {
+                val fallbackCfg = liveAcpSessions[sessionId]
+                    ?: liveAcpSessions.values.firstOrNull().orEmpty()
+                liveAcpSessions.putIfAbsent(sessionId, fallbackCfg)
+                buildJsonObject {
+                    put("sessionId", sessionId)
+                    put("alreadyActive", true)
+                    put("configOptions", Json.parseToJsonElement(json.encodeToString(fallbackCfg)))
+                }.toString()
+            } else {
+                throw IllegalStateException(err.message ?: "ACP session/resume failed", err)
+            }
+        }
     }
 
     suspend fun closeSession(sessionId: String): String {
@@ -502,13 +539,49 @@ class RuntimeSupervisor(
             throw IllegalStateException("SESSION_OCCUPIED: Session $sessionId has an active turn")
         }
         val c = requireHealthyClient()
-        c.closeSession(sessionId)
+        try {
+            c.closeSession(sessionId)
+        } catch (err: AcpException) {
+            if (!isSessionNotActiveError(err.message)) {
+                throw IllegalStateException(err.message ?: "ACP session/close failed", err)
+            }
+        } finally {
+            liveAcpSessions.remove(sessionId)
+        }
         return buildJsonObject { put("closed", true); put("sessionId", sessionId) }.toString()
+    }
+
+    suspend fun deleteSessionFromBridge(sessionId: String): String {
+        val sid = sessionId.trim()
+        require(sid.isNotEmpty()) { "sessionId is required" }
+        if (activePrompts.values.contains(sid)) {
+            throw IllegalStateException("SESSION_OCCUPIED: Session $sid has an active turn")
+        }
+        // Close live ACP session handle first so DSH flushes/releases file locks before disk deletion.
+        val c = acpClient
+        if (c != null && !c.isClosed) {
+            try {
+                c.closeSession(sid)
+            } catch (err: AcpException) {
+                if (!isSessionNotActiveError(err.message)) {
+                    appendLog("[supervisor] close before delete warning ($sid): ${err.message}")
+                }
+            } finally {
+                liveAcpSessions.remove(sid)
+            }
+        } else {
+            liveAcpSessions.remove(sid)
+        }
+        val res = bridgeClient.deleteSession(sid)
+        return res.toString()
     }
 
     suspend fun setConfigOption(sessionId: String, configId: String, value: String): String {
         val c = requireHealthyClient()
         val updated = c.setConfigOption(sessionId, configId, value)
+        if (sessionId.isNotBlank()) {
+            liveAcpSessions[sessionId] = updated
+        }
         return json.encodeToString(updated)
     }
 
@@ -779,5 +852,17 @@ class RuntimeSupervisor(
         private const val TAG = "DSHN-Supervisor"
         private const val MAX_CRASHES_PER_MINUTE = 3
         private const val MAX_RUNTIME_LOG_BYTES = 512 * 1024L
+
+        internal fun isSessionAlreadyActiveError(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val m = message.lowercase()
+            return m.contains("already active") || m.contains("already open") || m.contains("already owned")
+        }
+
+        internal fun isSessionNotActiveError(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val m = message.lowercase()
+            return m.contains("not found") || m.contains("unknown session") || m.contains("not active") || m.contains("not open")
+        }
     }
 }

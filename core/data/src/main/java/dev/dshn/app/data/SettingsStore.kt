@@ -73,6 +73,7 @@ data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val localeMode: AppLocaleMode = AppLocaleMode.SYSTEM,
     val selectedSessionId: String? = null,
+    val archivedSessionIds: Set<String> = emptySet(),
     val lastAdbEndpoint: String? = null,
     val adbTransportMode: AdbTransportMode = AdbTransportMode.AUTO,
     val deepseekBaseUrl: String? = null,

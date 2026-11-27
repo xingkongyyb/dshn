@@ -89,4 +89,19 @@ class SettingsStoreTest {
         assertFalse(store.hasApiKey.value)
         assertFalse(File(filesDir, "linux/ubuntu/root/.dsh/api_key").exists())
     }
+
+    @Test
+    fun archivedSessionIdsPersistAcrossReloads() {
+        val filesDir = tmp.newFolder("files-archive")
+        val store = SettingsStore(filesDir, xorCipher)
+        assertTrue(store.current().archivedSessionIds.isEmpty())
+
+        store.update { it.copy(archivedSessionIds = setOf("sess-a", "sess-b")) }
+        val reloaded = SettingsStore(filesDir, xorCipher)
+        assertEquals(setOf("sess-a", "sess-b"), reloaded.current().archivedSessionIds)
+
+        reloaded.update { it.copy(archivedSessionIds = it.archivedSessionIds - "sess-a") }
+        val reloaded2 = SettingsStore(filesDir, xorCipher)
+        assertEquals(setOf("sess-b"), reloaded2.current().archivedSessionIds)
+    }
 }

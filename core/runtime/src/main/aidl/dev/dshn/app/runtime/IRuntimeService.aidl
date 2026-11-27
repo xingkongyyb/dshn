@@ -18,6 +18,7 @@ interface IRuntimeService {
     String setConfigOption(String sessionId, String configId, String value);
     String listSessionsFromBridge();
     String readSessionSurfaceFromBridge(String sessionId);
+    String deleteSessionFromBridge(String sessionId);
     String listCommandsFromBridge(String sessionId);
     String executeCommandFromBridge(String sessionId, String line);
     String inspectContextFromBridge(String sessionId);

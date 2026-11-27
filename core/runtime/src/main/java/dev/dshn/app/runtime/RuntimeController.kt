@@ -202,6 +202,11 @@ class RuntimeController(
         json.parseToJsonElement(raw).jsonObject
     }
 
+    suspend fun deleteSessionFromBridge(sessionId: String): JsonObject = withContext(Dispatchers.IO) {
+        val raw = requireService().deleteSessionFromBridge(sessionId)
+        json.parseToJsonElement(raw).jsonObject
+    }
+
     suspend fun listCommandsFromBridge(sessionId: String?): List<SlashCommandDescriptor> = withContext(Dispatchers.IO) {
         val raw = requireService().listCommandsFromBridge(sessionId)
         json.decodeFromString(raw)

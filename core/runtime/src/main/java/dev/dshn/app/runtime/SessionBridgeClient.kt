@@ -245,6 +245,9 @@ class SessionBridgeClient(
     suspend fun readSurfaceJson(sessionId: String): JsonObject =
         call("sessions.surface", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 30_000)
 
+    suspend fun deleteSession(sessionId: String): JsonObject =
+        call("sessions.delete", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 15_000)
+
     suspend fun listCommands(sessionId: String?): List<SlashCommandDescriptor> {
         val r = call("commands.list", buildJsonObject {
             if (sessionId != null) put("sessionId", sessionId)

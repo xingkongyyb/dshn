@@ -9,12 +9,32 @@
  */
 import net from "node:net";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 
 export const name = "dshn-session-bridge";
 export const inject = ["sessionQuery"];
+
+function encodeSessionSegment(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  if (raw === ".") return "~002E";
+  if (raw === "..") return "~002E~002E";
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    const ch = String.fromCharCode(code);
+    if (ch !== "~" && /^[A-Za-z0-9._-]$/.test(ch)) out += ch;
+    else out += "~" + code.toString(16).toUpperCase().padStart(4, "0");
+  }
+  return out;
+}
+
+function isStrictSubpath(parentDir, targetPath) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath));
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
 
 function safeUnlink(sockPath) {
   try {
@@ -523,7 +543,9 @@ export function apply(ctx) {
         case "sessions.list": {
           const sq = ctx.get("sessionQuery");
           if (!sq) return fail("UNAVAILABLE", "sessionQuery service is not loaded");
-          const entries = await sq.listSessions();
+          const rawEntries = await sq.listSessions();
+          // Hide subagent child sessions from the top-level chat drawer: dsh-acp refuses resuming them.
+          const entries = rawEntries.filter((e) => e?.header?.origin !== "subagent");
           const liveIds = liveSessionIds();
           const isReadableStatus = (st) => !st || st === "current" || st === "ok" || st === "supported";
           const readableIds = [];
@@ -614,6 +636,77 @@ export function apply(ctx) {
               message: err?.message ?? String(err),
             });
           }
+        }
+
+        case "sessions.delete": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          if (!sessionId) {
+            return fail("INVALID_PARAMS", "sessionId is required");
+          }
+          const sessionsSvc = ctx.get("sessions");
+          if (sessionsSvc?.get?.(sessionId) !== undefined || liveSessionIds().has(sessionId)) {
+            return fail("SESSION_ACTIVE", `Session is still active in runtime; close it before deleting: ${sessionId}`);
+          }
+          const persistence = ctx.get("sessionPersistence");
+          const dshHome = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
+          const sessionsRoot = path.resolve(
+            typeof persistence?.root === "string" && persistence.root.trim()
+              ? persistence.root
+              : path.join(dshHome, "sessions")
+          );
+          const candidateDirs = new Set();
+          if (persistence && typeof persistence.findLog === "function") {
+            try {
+              const found = await persistence.findLog(sessionId);
+              if (found?.path) {
+                const dir = path.dirname(path.resolve(found.path));
+                if (isStrictSubpath(sessionsRoot, dir)) {
+                  candidateDirs.add(dir);
+                }
+              }
+            } catch {}
+          }
+          const encodedId = encodeSessionSegment(sessionId);
+          if (encodedId && fs.existsSync(sessionsRoot)) {
+            try {
+              for (const projEntry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
+                if (!projEntry.isDirectory()) continue;
+                const candidate = path.resolve(sessionsRoot, projEntry.name, encodedId);
+                if (isStrictSubpath(sessionsRoot, candidate) && fs.existsSync(candidate)) {
+                  candidateDirs.add(candidate);
+                }
+              }
+            } catch {}
+          }
+          let removedCount = 0;
+          for (const dir of candidateDirs) {
+            if (!isStrictSubpath(sessionsRoot, dir)) continue;
+            fs.rmSync(dir, { recursive: true, force: true });
+            removedCount += 1;
+          }
+          try {
+            persistence?.coldLogMemo?.delete?.(sessionId);
+          } catch {}
+          // Best-effort cleanup of persisted projection cache entry for this session
+          try {
+            const projCacheDir = path.resolve(dshHome, "storages", "session_projcache");
+            if (encodedId && fs.existsSync(projCacheDir)) {
+              for (const f of fs.readdirSync(projCacheDir)) {
+                if (f === encodedId || f === `${encodedId}.json` || f === `${sessionId}.json`) {
+                  const full = path.resolve(projCacheDir, f);
+                  if (isStrictSubpath(projCacheDir, full)) {
+                    fs.rmSync(full, { recursive: true, force: true });
+                  }
+                }
+              }
+            }
+          } catch {}
+          return reply({
+            ok: true,
+            sessionId,
+            deletedFromDisk: removedCount > 0,
+            removedCount,
+          });
         }
 
         case "context.inspect": {

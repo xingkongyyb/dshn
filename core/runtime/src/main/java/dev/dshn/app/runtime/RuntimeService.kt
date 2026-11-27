@@ -27,6 +27,21 @@ class RuntimeService : Service(), RuntimeEventSink {
     private val callbacks = RemoteCallbackList<IRuntimeCallback>()
     private val notifManager by lazy { getSystemService(NotificationManager::class.java) }
 
+    private fun <T> runBinderRpc(block: suspend () -> T): T = try {
+        runBlocking(Dispatchers.IO) { block() }
+    } catch (e: IllegalStateException) {
+        throw e
+    } catch (e: IllegalArgumentException) {
+        throw e
+    } catch (e: SecurityException) {
+        throw e
+    } catch (t: Throwable) {
+        // Android AIDL Binder drops custom exception subclasses/messages across processes.
+        // Translate to IllegalStateException so the :app process receives the exact error detail.
+        val msg = t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+        throw IllegalStateException(msg)
+    }
+
     private val binder = object : IRuntimeService.Stub() {
         override fun registerCallback(cb: IRuntimeCallback?) {
             if (cb != null) {
@@ -66,67 +81,71 @@ class RuntimeService : Service(), RuntimeEventSink {
             supervisor.clearLogs()
         }
 
-        override fun newSession(cwd: String?): String = runBlocking(Dispatchers.IO) {
+        override fun newSession(cwd: String?): String = runBinderRpc {
             supervisor.newSession(cwd.orEmpty())
         }
 
-        override fun resumeSession(sessionId: String?, cwd: String?): String = runBlocking(Dispatchers.IO) {
+        override fun resumeSession(sessionId: String?, cwd: String?): String = runBinderRpc {
             supervisor.resumeSession(sessionId.orEmpty(), cwd.orEmpty())
         }
 
-        override fun closeSession(sessionId: String?): String = runBlocking(Dispatchers.IO) {
+        override fun closeSession(sessionId: String?): String = runBinderRpc {
             supervisor.closeSession(sessionId.orEmpty())
         }
 
         override fun setConfigOption(sessionId: String?, configId: String?, value: String?): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.setConfigOption(sessionId.orEmpty(), configId.orEmpty(), value.orEmpty())
             }
 
-        override fun listSessionsFromBridge(): String = runBlocking(Dispatchers.IO) {
+        override fun listSessionsFromBridge(): String = runBinderRpc {
             supervisor.listSessionsFromBridge()
         }
 
-        override fun readSessionSurfaceFromBridge(sessionId: String?): String = runBlocking(Dispatchers.IO) {
+        override fun readSessionSurfaceFromBridge(sessionId: String?): String = runBinderRpc {
             supervisor.readSurfaceFromBridge(sessionId.orEmpty())
         }
 
-        override fun listCommandsFromBridge(sessionId: String?): String = runBlocking(Dispatchers.IO) {
+        override fun deleteSessionFromBridge(sessionId: String?): String = runBinderRpc {
+            supervisor.deleteSessionFromBridge(sessionId.orEmpty())
+        }
+
+        override fun listCommandsFromBridge(sessionId: String?): String = runBinderRpc {
             supervisor.listCommandsFromBridge(sessionId)
         }
 
         override fun executeCommandFromBridge(sessionId: String?, line: String?): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.executeCommandFromBridge(sessionId.orEmpty(), line.orEmpty())
             }
 
         override fun inspectContextFromBridge(sessionId: String?): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.inspectContextFromBridge(sessionId)
             }
 
         override fun listPluginsFromBridge(locale: String?): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.listPluginsFromBridge(locale.orEmpty().ifBlank { "zh-CN" })
             }
 
         override fun setPluginEnabledFromBridge(name: String?, enabled: Boolean): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.setPluginEnabledFromBridge(name.orEmpty(), enabled)
             }
 
         override fun installPluginFromBridge(spec: String?, enabled: Boolean): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.installPluginFromBridge(spec.orEmpty(), enabled)
             }
 
         override fun removePluginFromBridge(name: String?): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.removePluginFromBridge(name.orEmpty())
             }
 
         override fun installPnpmFromBridge(): String =
-            runBlocking(Dispatchers.IO) {
+            runBinderRpc {
                 supervisor.installPnpmFromBridge()
             }
 

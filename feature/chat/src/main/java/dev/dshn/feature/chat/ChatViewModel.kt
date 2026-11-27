@@ -59,6 +59,11 @@ class ChatViewModel(
 
     fun closeSession(sessionId: String) = runtimeSessionCoordinator.closeSession(sessionId)
 
+    fun setSessionArchived(sessionId: String, archived: Boolean) =
+        runtimeSessionCoordinator.setSessionArchived(sessionId, archived)
+
+    fun deleteSession(sessionId: String) = runtimeSessionCoordinator.deleteSession(sessionId)
+
     fun sendPromptOrCommand(input: String): Boolean = runtimeSessionCoordinator.sendPromptOrCommand(input)
 
     fun retryLastPrompt() = runtimeSessionCoordinator.retryLastPrompt()

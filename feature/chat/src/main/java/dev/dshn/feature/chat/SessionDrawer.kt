@@ -1,5 +1,6 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,20 +18,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +46,7 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.core.ui.BrandMark
+import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusDot
@@ -90,11 +97,27 @@ internal fun SessionDrawer(
     val envManifest by vm.envManifest.collectAsStateWithLifecycle()
     val semantic = LocalDshnColors.current
     var query by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<SessionSummaryItem?>(null) }
 
-    val filtered = remember(sessions, query) {
+    val archivedIds = settings.archivedSessionIds
+    val activeSessions = remember(sessions, archivedIds) {
+        sessions.filter { it.id !in archivedIds }
+    }
+    val archivedSessions = remember(sessions, archivedIds) {
+        sessions.filter { it.id in archivedIds }
+    }
+    LaunchedEffect(archivedSessions.size) {
+        if (archivedSessions.isEmpty() && showArchived) {
+            showArchived = false
+        }
+    }
+
+    val visiblePool = if (showArchived) archivedSessions else activeSessions
+    val filtered = remember(visiblePool, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) sessions
-        else sessions.filter {
+        if (q.isEmpty()) visiblePool
+        else visiblePool.filter {
             (it.title ?: "").lowercase().contains(q) || it.id.lowercase().contains(q) || (it.cwd ?: "").lowercase().contains(q)
         }
     }
@@ -177,6 +200,32 @@ internal fun SessionDrawer(
                 }
             }
 
+            if (archivedSessions.isNotEmpty() || showArchived) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !showArchived,
+                        onClick = { showArchived = false },
+                        label = { Text(tr("对话 (${activeSessions.size})", "Chats (${activeSessions.size})")) },
+                        modifier = Modifier.testTag("drawer_filter_active")
+                    )
+                    FilterChip(
+                        selected = showArchived,
+                        onClick = { showArchived = true },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(tr("已归档 (${archivedSessions.size})", "Archived (${archivedSessions.size})")) },
+                        modifier = Modifier.testTag("drawer_filter_archived")
+                    )
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -190,13 +239,16 @@ internal fun SessionDrawer(
                         }
                     }
                 }
-                if (sessions.isEmpty() && !loading) {
+                if (filtered.isEmpty() && !loading) {
                     item {
                         Text(
                             when {
                                 !error.isNullOrBlank() -> tr("对话列表暂时不可用", "Chat list unavailable right now")
                                 runtimeStatus.state != RuntimeLifecycleState.HEALTHY && runtimeStatus.state != RuntimeLifecycleState.DEGRADED ->
                                     tr("运行环境启动后，这里会显示你的对话", "Your chats appear here once the runtime is running")
+                                query.isNotBlank() -> tr("没有匹配的对话", "No matching chats")
+                                showArchived -> tr("还没有归档的对话", "No archived chats")
+                                archivedSessions.isNotEmpty() -> tr("当前对话已全部归档，可在「已归档」中查看", "All chats are archived. Switch to Archived to view them.")
                                 else -> tr("还没有对话", "No chats yet")
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -215,15 +267,19 @@ internal fun SessionDrawer(
                         )
                     }
                     itemsIndexed(items, key = { _, s -> s.id }) { _, item ->
+                        val isArchived = item.id in archivedIds
                         SessionRow(
                             item = item,
                             isActive = item.id == activeId,
+                            isArchived = isArchived,
                             activeTitle = activeTitle,
                             enabled = !sessionBusy,
                             awaitingInput = item.id in sessionsAwaitingInput,
                             onOpen = { onOpenSession(item) },
                             onCopyId = { vm.copyToClipboard("session id", item.id) },
-                            onClose = { vm.closeSession(item.id) }
+                            onClose = { vm.closeSession(item.id) },
+                            onToggleArchive = { vm.setSessionArchived(item.id, !isArchived) },
+                            onDelete = { pendingDelete = item }
                         )
                     }
                 }
@@ -297,6 +353,21 @@ internal fun SessionDrawer(
             }
         }
     }
+
+    pendingDelete?.let { target ->
+        val label = target.title?.takeIf { it.isNotBlank() } ?: target.id.take(12)
+        ConfirmDialog(
+            title = tr("删除这个对话？", "Delete this chat?"),
+            text = tr(
+                "将永久删除「$label」及其本地历史记录，删除后无法恢复。",
+                "This permanently deletes \"$label\" and its local history log. This cannot be undone."
+            ),
+            confirmLabel = tr("永久删除", "Delete"),
+            destructive = true,
+            onConfirm = { vm.deleteSession(target.id) },
+            onDismiss = { pendingDelete = null }
+        )
+    }
 }
 
 @Composable
@@ -331,12 +402,15 @@ private fun groupSessionsByDay(items: List<SessionSummaryItem>): List<Pair<Strin
 private fun SessionRow(
     item: SessionSummaryItem,
     isActive: Boolean,
+    isArchived: Boolean,
     activeTitle: String,
     enabled: Boolean,
     awaitingInput: Boolean,
     onOpen: () -> Unit,
     onCopyId: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     var menu by remember { mutableStateOf(false) }
@@ -405,9 +479,14 @@ private fun SessionRow(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text(tr("复制对话 ID", "Copy session ID")) },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = { menu = false; onCopyId() }
+                        text = { Text(if (isArchived) tr("取消归档", "Unarchive") else tr("归档对话", "Archive chat")) },
+                        leadingIcon = {
+                            Icon(
+                                if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = { menu = false; onToggleArchive() }
                     )
                     if (item.live) {
                         DropdownMenuItem(
@@ -416,6 +495,28 @@ private fun SessionRow(
                             onClick = { menu = false; onClose() }
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(tr("复制对话 ID", "Copy session ID")) },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                        onClick = { menu = false; onCopyId() }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                tr("删除对话", "Delete chat"),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = { menu = false; onDelete() }
+                    )
                 }
             }
         }

@@ -598,6 +598,7 @@ class RuntimeSessionCoordinator(
                         waitForHealthyRuntime()
                         refreshSessions()
                         val savedSid = settingsStore.current().selectedSessionId
+                            ?.takeIf { it !in settingsStore.current().archivedSessionIds }
                         val preserveFastChat = fastChatActive || fastChatHasLocalTurns
                         if (!savedSid.isNullOrBlank() && !preserveFastChat) {
                             val resumed = runCatching { resumeSessionInternal(savedSid, _activeCwd.value) }.isSuccess
@@ -762,7 +763,7 @@ class RuntimeSessionCoordinator(
     }
 
     fun switchToSession(item: SessionSummaryItem) {
-        if (item.id == _activeSessionId.value) return
+        if (item.id == _activeSessionId.value && _sessionAttached.value) return
         if (_sessionBusy.value) return
         scope.launch {
             sessionOpMutex.withLock {
@@ -807,8 +808,9 @@ class RuntimeSessionCoordinator(
                         if (!item.error.isNullOrBlank()) {
                             banner(t("对话警告：${item.error}", "Session warning: ${item.error}"))
                         }
-                    }.onFailure {
-                        banner(t("切换对话失败：${it.message}", "Failed to open session: ${it.message}"))
+                    }.onFailure { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
+                        banner(t("切换对话失败：$msg", "Failed to open session: $msg"))
                     }
                 } finally {
                     _sessionBusy.value = false
@@ -818,8 +820,41 @@ class RuntimeSessionCoordinator(
     }
 
     private suspend fun resumeSessionInternal(sessionId: String, cwd: String) {
-        val res = runtimeController.resumeSession(sessionId, cwd)
+        val res = try {
+            runtimeController.resumeSession(sessionId, cwd)
+        } catch (err: Throwable) {
+            val reason = err.message.orEmpty()
+            val canFallbackReadOnly = reason.contains("not resumable", ignoreCase = true) ||
+                reason.contains("cwd does not match", ignoreCase = true)
+            if (canFallbackReadOnly) {
+                clearFastChatState(cancelActive = true)
+                detachCurrentStreamBuffers()
+                _activeSessionId.value = sessionId
+                _activeCwd.value = cwd
+                _activeSessionReadOnly.value = true
+                _sessionAttached.value = false
+                _interruptedTurnBanner.value = null
+                _configOptions.value = emptyList()
+                _usageUsed.value = 0L
+                _usageSize.value = 0L
+                _contextInspect.value = null
+                _contextInspectError.value = null
+                _slashCommands.value = emptyList()
+                loadSurfaceHistoryIntoChat(sessionId)
+                syncActiveStreamingFlag()
+                syncPendingDialogs()
+                banner(
+                    t(
+                        "该对话无法续写（$reason），已以只读模式打开历史记录",
+                        "Session cannot be resumed ($reason); opened history read-only"
+                    )
+                )
+                return
+            }
+            throw err
+        }
         val sid = res["sessionId"]?.jsonPrimitive?.contentOrNull ?: sessionId
+        val alreadyActive = res["alreadyActive"]?.jsonPrimitive?.booleanOrNull == true
         val cfg = runCatching {
             res["configOptions"]?.let { el ->
                 json.decodeFromJsonElement(ListSerializer(AcpConfigOption.serializer()), el)
@@ -833,13 +868,17 @@ class RuntimeSessionCoordinator(
         _sessionAttached.value = true
         attachedRestartCount = runtimeStatus.value.restartCount
         _interruptedTurnBanner.value = null
-        _configOptions.value = cfg
+        if (cfg.isNotEmpty() || !alreadyActive) {
+            _configOptions.value = cfg
+        }
         _usageUsed.value = 0L
         _usageSize.value = 0L
         _contextInspect.value = null
         _contextInspectError.value = null
         lastSubmittedPromptText = null
-        settingsStore.update { it.copy(selectedSessionId = sid) }
+        if (sid !in settingsStore.current().archivedSessionIds) {
+            settingsStore.update { it.copy(selectedSessionId = sid) }
+        }
 
         loadSurfaceHistoryIntoChat(sid)
         if (sid in streamingSessions && currentAssistantMsgId == null) {
@@ -961,6 +1000,117 @@ class RuntimeSessionCoordinator(
         } finally {
             _sessionBusy.value = false
         }
+    }
+
+    fun setSessionArchived(sessionId: String, archived: Boolean) {
+        if (archived && sessionId in streamingSessions) {
+            banner(t("该对话正在回复中，请先停止后再归档", "This chat is still generating. Stop it before archiving."))
+            return
+        }
+        scope.launch {
+            sessionOpMutex.withLock {
+                _sessionBusy.value = true
+                try {
+                    settingsStore.update { cur ->
+                        val nextArchived = if (archived) cur.archivedSessionIds + sessionId else cur.archivedSessionIds - sessionId
+                        val nextSelected = if (archived && cur.selectedSessionId == sessionId) null else cur.selectedSessionId
+                        cur.copy(archivedSessionIds = nextArchived, selectedSessionId = nextSelected)
+                    }
+                    if (archived) {
+                        if (isRuntimeUsable() && sessionId !in streamingSessions) {
+                            runCatching { runtimeController.closeSession(sessionId) }
+                        }
+                        if (_activeSessionId.value == sessionId) {
+                            detachAndSwitchAfterRemovalLocked(sessionId)
+                        }
+                        refreshSessions()
+                        banner(t("对话已归档", "Chat archived"))
+                    } else {
+                        refreshSessions()
+                        banner(t("已取消归档", "Chat unarchived"))
+                    }
+                } catch (err: Throwable) {
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
+                    banner(t("归档操作失败：$msg", "Archive action failed: $msg"))
+                } finally {
+                    _sessionBusy.value = false
+                }
+            }
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        if (sessionId in streamingSessions) {
+            banner(t("该对话正在回复中，请先停止后再删除", "This chat is still generating. Stop it before deleting."))
+            return
+        }
+        scope.launch {
+            sessionOpMutex.withLock {
+                _sessionBusy.value = true
+                try {
+                    runCatching {
+                        if (!isRuntimeUsable()) {
+                            if (!ensurePrerequisites()) return@runCatching
+                            runtimeController.startRuntime()
+                            waitForHealthyRuntime()
+                        }
+                        runtimeController.deleteSessionFromBridge(sessionId)
+                        resumedMidStream.remove(sessionId)
+                        streamingSessions.remove(sessionId)
+                        clearPendingForSession(sessionId, cancelOnRuntime = true)
+                        settingsStore.update { cur ->
+                            cur.copy(
+                                archivedSessionIds = cur.archivedSessionIds - sessionId,
+                                selectedSessionId = if (cur.selectedSessionId == sessionId) null else cur.selectedSessionId
+                            )
+                        }
+                        _sessions.value = _sessions.value.filterNot { it.id == sessionId }
+                        if (_activeSessionId.value == sessionId) {
+                            detachAndSwitchAfterRemovalLocked(sessionId)
+                        }
+                        syncActiveStreamingFlag()
+                        syncPendingDialogs()
+                        refreshSessions()
+                        banner(t("对话已删除", "Chat deleted"))
+                    }.onFailure { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
+                        banner(t("删除对话失败：$msg", "Failed to delete chat: $msg"))
+                    }
+                } finally {
+                    _sessionBusy.value = false
+                }
+            }
+        }
+    }
+
+    private suspend fun detachAndSwitchAfterRemovalLocked(removedSessionId: String) {
+        clearFastChatState(cancelActive = true)
+        detachCurrentStreamBuffers()
+        _activeSessionId.value = null
+        _activeSessionReadOnly.value = false
+        _sessionAttached.value = false
+        _interruptedTurnBanner.value = null
+        _messages.value = emptyList()
+        _configOptions.value = emptyList()
+        _usageUsed.value = 0L
+        _usageSize.value = 0L
+        _contextInspect.value = null
+        _contextInspectError.value = null
+        _slashCommands.value = emptyList()
+        lastSubmittedPromptText = null
+
+        if (!isRuntimeUsable()) return
+        val archivedIds = settingsStore.current().archivedSessionIds
+        val nextCandidate = _sessions.value.firstOrNull {
+            it.id != removedSessionId && it.id !in archivedIds && !it.corrupt && !it.readOnly
+        }
+        if (nextCandidate != null) {
+            val resumed = runCatching {
+                resumeSessionInternal(nextCandidate.id, nextCandidate.cwd ?: defaultCwd())
+            }.isSuccess
+            if (resumed) return
+        }
+        runCatching { createSessionInternal(defaultCwd()) }
     }
 
     fun refreshSessions() {
@@ -1312,6 +1462,12 @@ class RuntimeSessionCoordinator(
                     }
                 }
                 return true
+            }
+        }
+
+        if (sid in settingsStore.current().archivedSessionIds) {
+            settingsStore.update { cur ->
+                cur.copy(archivedSessionIds = cur.archivedSessionIds - sid, selectedSessionId = sid)
             }
         }
 
