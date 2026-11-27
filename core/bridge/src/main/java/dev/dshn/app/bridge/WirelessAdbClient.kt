@@ -479,7 +479,7 @@ class WirelessAdbClient(
         nativeLibDir: String,
         transportMode: AdbTransportMode = AdbTransportMode.AUTO
     ): AdbRawShellSession = withContext(Dispatchers.IO) {
-        require(!apkPath.contains('\'') && !nativeLibDir.contains('\'')) { "Unsafe path characters" }
+        val cmd = VirtualDisplayController.buildAgentShellCommand(apkPath, nativeLibDir)
         val (privateKey, cert) = loadOrCreateIdentity()
         val pubKey = cert.publicKey as RSAPublicKey
         val usePlainTcp = when (transportMode) {
@@ -506,8 +506,6 @@ class WirelessAdbClient(
             )
             // Keep socket blocking cleanly while reading long-lived agent responses
             socket.soTimeout = 0
-            val cmd = "CLASSPATH='$apkPath' /system/bin/app_process /system/bin " +
-                "dev.dshn.app.bridge.virtualdisplay.VirtualDisplayAgent --native-lib-dir '$nativeLibDir'"
             val localId = 1
             val service = "shell,v2,raw:$cmd\u0000".toByteArray(Charsets.UTF_8)
             writeAdbPacket(out, CMD_OPEN, localId, 0, service)

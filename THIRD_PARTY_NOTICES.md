@@ -35,8 +35,11 @@ DSHN runs inside a user-space **Ubuntu 24.04.5 LTS (Noble Numbat)** ARM64 contai
 
 Built into `libdshn_core.so` (`aarch64-linux-android`) and `libdshn_mcp_relay.so` (`aarch64-unknown-linux-musl`):
 
-- **`jni`**, **`serde`**, **`serde_json`**, **`flate2`** / **`zlib-rs`**, **`tar`**, **`sha2`**, **`ureq`**, **`rustls`**, **`webpki-roots`**, **`image`** / **`zune-jpeg`**, **`libc`**: MIT / Apache-2.0 / MPL-2.0
-- **`ruzstd`**: MIT License
+- **`jni` (`0.21.1`)**, **`serde` (`1.0.229`)**, **`serde_json` (`1.0.154`)**, **`flate2` (`1.1.11`)**, **`tar` (`0.4.46`)**, **`sha2` (`0.10.9`)**, **`ureq` (`2.12.1`)**, **`libc` (`0.2.191`)**: `MIT OR Apache-2.0`
+- **`jpeg-encoder` (`0.6.1`)**: `(MIT OR Apache-2.0) AND IJG`
+- **`rustls` (`0.23.46`)**: `Apache-2.0 OR ISC OR MIT`
+- **`webpki-roots`**: `CDLA-Permissive-2.0`
+- **`ruzstd` (`0.7.3`)**: `MIT`
 - **`ring`**: ISC / OpenSSL / BoringSSL-derived permissive licenses (see `rust/Cargo.lock` and upstream `briansmith/ring` `LICENSE`)
 
 ## 5. Trademark Notice

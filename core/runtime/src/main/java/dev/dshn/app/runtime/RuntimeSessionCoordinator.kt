@@ -2,6 +2,7 @@ package dev.dshn.app.runtime
 
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.acp.FastChatHandoff
+import dev.dshn.app.acp.FastChatHandoffSelection
 import dev.dshn.app.acp.FastChatSourceMessage
 import dev.dshn.app.acp.PermissionOption
 import dev.dshn.app.acp.SurfaceHistoryFold
@@ -161,6 +162,15 @@ class RuntimeSessionCoordinator(
     private var fastChatActive: Boolean = false
     private var fastChatHasLocalTurns: Boolean = false
     private var inFlightFastChatHandoffSessionId: String? = null
+    @Volatile private var hasEverAttachedAcpSession: Boolean = false
+    @Volatile private var sessionTransitionInProgress: Boolean = false
+
+    private fun invalidateContextInspect() {
+        contextInspectGen++
+        _contextInspectLoading.value = false
+        _contextInspect.value = null
+        _contextInspectError.value = null
+    }
 
     private fun clearFastChatState(cancelActive: Boolean) {
         if (cancelActive && fastChatActive) {
@@ -379,6 +389,7 @@ class RuntimeSessionCoordinator(
             sessionOpMutex.withLock {
                 val sid = _activeSessionId.value ?: return@withLock
                 if (_sessionAttached.value || _activeSessionReadOnly.value || !isRuntimeUsable()) return@withLock
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 try {
                     val resumed = runCatching { resumeSessionInternal(sid, _activeCwd.value) }.isSuccess
@@ -401,6 +412,7 @@ class RuntimeSessionCoordinator(
                     }
                     refreshSessions()
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
@@ -600,9 +612,17 @@ class RuntimeSessionCoordinator(
                         val savedSid = settingsStore.current().selectedSessionId
                             ?.takeIf { it !in settingsStore.current().archivedSessionIds }
                         val preserveFastChat = fastChatActive || fastChatHasLocalTurns
-                        if (!savedSid.isNullOrBlank() && !preserveFastChat) {
-                            val resumed = runCatching { resumeSessionInternal(savedSid, _activeCwd.value) }.isSuccess
-                            if (!resumed) createSessionInternal(defaultCwd(), preserveVisibleMessages = false)
+                        if (!savedSid.isNullOrBlank()) {
+                            val resumed = runCatching {
+                                resumeSessionInternal(
+                                    sessionId = savedSid,
+                                    cwd = _activeCwd.value,
+                                    preserveVisibleMessages = preserveFastChat
+                                )
+                            }.isSuccess
+                            if (!resumed) {
+                                createSessionInternal(defaultCwd(), preserveVisibleMessages = preserveFastChat)
+                            }
                         } else {
                             createSessionInternal(defaultCwd(), preserveVisibleMessages = preserveFastChat)
                         }
@@ -627,6 +647,7 @@ class RuntimeSessionCoordinator(
                     environmentCoordinator.showInstallingBanner()
                     return@withLock
                 }
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 _sessionAttached.value = false
                 banner(t("正在重启运行环境…", "Restarting runtime…"))
@@ -655,6 +676,7 @@ class RuntimeSessionCoordinator(
                         banner(t("重启失败：${it.message}", "Restart failed: ${it.message}"), BannerAction.OPEN_LOGS)
                     }
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
@@ -711,6 +733,7 @@ class RuntimeSessionCoordinator(
         if (!ensurePrerequisites()) return
         scope.launch {
             sessionOpMutex.withLock {
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 try {
                     runCatching {
@@ -724,6 +747,7 @@ class RuntimeSessionCoordinator(
                         banner(t("新建对话失败：${it.message}", "New chat failed: ${it.message}"), BannerAction.OPEN_LOGS)
                     }
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
@@ -739,20 +763,20 @@ class RuntimeSessionCoordinator(
                 json.decodeFromJsonElement(ListSerializer(AcpConfigOption.serializer()), el)
             }
         }.getOrNull().orEmpty()
+        invalidateContextInspect()
         if (!preserveVisibleMessages) {
             clearFastChatState(cancelActive = true)
             detachCurrentStreamBuffers()
             _messages.value = emptyList()
             _usageUsed.value = 0L
             _usageSize.value = 0L
-            _contextInspect.value = null
-            _contextInspectError.value = null
             lastSubmittedPromptText = null
         }
         _activeSessionId.value = sid
         _activeCwd.value = cwd
         _activeSessionReadOnly.value = false
         _sessionAttached.value = true
+        hasEverAttachedAcpSession = true
         attachedRestartCount = runtimeStatus.value.restartCount
         _interruptedTurnBanner.value = null
         _configOptions.value = cfg
@@ -767,6 +791,7 @@ class RuntimeSessionCoordinator(
         if (_sessionBusy.value) return
         scope.launch {
             sessionOpMutex.withLock {
+                invalidateContextInspect()
                 if (item.corrupt || item.readOnly) {
                     clearFastChatState(cancelActive = true)
                     detachCurrentStreamBuffers()
@@ -778,8 +803,6 @@ class RuntimeSessionCoordinator(
                     _configOptions.value = emptyList()
                     _usageUsed.value = 0L
                     _usageSize.value = 0L
-                    _contextInspect.value = null
-                    _contextInspectError.value = null
                     _slashCommands.value = emptyList()
                     _messages.value = listOf(
                         UiChatMessage(
@@ -797,6 +820,7 @@ class RuntimeSessionCoordinator(
                     return@withLock
                 }
 
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 try {
                     runCatching {
@@ -813,22 +837,30 @@ class RuntimeSessionCoordinator(
                         banner(t("切换对话失败：$msg", "Failed to open session: $msg"))
                     }
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
         }
     }
 
-    private suspend fun resumeSessionInternal(sessionId: String, cwd: String) {
+    private suspend fun resumeSessionInternal(
+        sessionId: String,
+        cwd: String,
+        preserveVisibleMessages: Boolean = false
+    ) {
         val res = try {
             runtimeController.resumeSession(sessionId, cwd)
         } catch (err: Throwable) {
             val reason = err.message.orEmpty()
-            val canFallbackReadOnly = reason.contains("not resumable", ignoreCase = true) ||
-                reason.contains("cwd does not match", ignoreCase = true)
+            val canFallbackReadOnly = !preserveVisibleMessages && (
+                reason.contains("not resumable", ignoreCase = true) ||
+                    reason.contains("cwd does not match", ignoreCase = true)
+                )
             if (canFallbackReadOnly) {
                 clearFastChatState(cancelActive = true)
                 detachCurrentStreamBuffers()
+                invalidateContextInspect()
                 _activeSessionId.value = sessionId
                 _activeCwd.value = cwd
                 _activeSessionReadOnly.value = true
@@ -837,8 +869,6 @@ class RuntimeSessionCoordinator(
                 _configOptions.value = emptyList()
                 _usageUsed.value = 0L
                 _usageSize.value = 0L
-                _contextInspect.value = null
-                _contextInspectError.value = null
                 _slashCommands.value = emptyList()
                 loadSurfaceHistoryIntoChat(sessionId)
                 syncActiveStreamingFlag()
@@ -860,27 +890,33 @@ class RuntimeSessionCoordinator(
                 json.decodeFromJsonElement(ListSerializer(AcpConfigOption.serializer()), el)
             }
         }.getOrNull().orEmpty()
-        clearFastChatState(cancelActive = true)
-        detachCurrentStreamBuffers()
+        val preservedFastMessages = if (preserveVisibleMessages) _messages.value else emptyList()
+        invalidateContextInspect()
+        if (!preserveVisibleMessages) {
+            clearFastChatState(cancelActive = true)
+            detachCurrentStreamBuffers()
+            _usageUsed.value = 0L
+            _usageSize.value = 0L
+            lastSubmittedPromptText = null
+        }
+        loadSurfaceHistoryIntoChat(
+            sessionId = sid,
+            trailingPreservedMessages = preservedFastMessages,
+            failOnCorrupt = preserveVisibleMessages
+        )
         _activeSessionId.value = sid
         _activeCwd.value = cwd
         _activeSessionReadOnly.value = false
         _sessionAttached.value = true
+        hasEverAttachedAcpSession = true
         attachedRestartCount = runtimeStatus.value.restartCount
         _interruptedTurnBanner.value = null
         if (cfg.isNotEmpty() || !alreadyActive) {
             _configOptions.value = cfg
         }
-        _usageUsed.value = 0L
-        _usageSize.value = 0L
-        _contextInspect.value = null
-        _contextInspectError.value = null
-        lastSubmittedPromptText = null
         if (sid !in settingsStore.current().archivedSessionIds) {
             settingsStore.update { it.copy(selectedSessionId = sid) }
         }
-
-        loadSurfaceHistoryIntoChat(sid)
         if (sid in streamingSessions && currentAssistantMsgId == null) {
             resumedMidStream.add(sid)
             val assistantId = "asst-${UUID.randomUUID()}"
@@ -893,20 +929,27 @@ class RuntimeSessionCoordinator(
         refreshSlashCommands(sid)
     }
 
-    private suspend fun loadSurfaceHistoryIntoChat(sessionId: String) {
+    private suspend fun loadSurfaceHistoryIntoChat(
+        sessionId: String,
+        trailingPreservedMessages: List<UiChatMessage> = emptyList(),
+        failOnCorrupt: Boolean = false
+    ) {
         val surface = runCatching { runtimeController.readSessionSurfaceFromBridge(sessionId) }.getOrNull()
         if (surface == null) {
-            _messages.value = listOf(
-                UiChatMessage(
-                    "hist-unavail",
-                    "system",
-                    t("已恢复对话，但暂时无法加载历史记录。", "Session resumed, but its history preview is unavailable.")
-                )
+            val fallback = UiChatMessage(
+                "hist-unavail",
+                "system",
+                t("已恢复对话，但暂时无法加载历史记录。", "Session resumed, but its history preview is unavailable.")
             )
+            _messages.value = listOf(fallback) + trailingPreservedMessages
             return
         }
         val ok = surface["ok"]?.jsonPrimitive?.booleanOrNull ?: true
         if (!ok) {
+            val errDetail = surface["message"]?.jsonPrimitive?.contentOrNull
+            if (failOnCorrupt) {
+                error("Unreadable session history ($errDetail)")
+            }
             _activeSessionReadOnly.value = true
             _configOptions.value = emptyList()
             _usageUsed.value = 0L
@@ -917,8 +960,8 @@ class RuntimeSessionCoordinator(
                     id = "hist-corrupt",
                     role = "system",
                     text = t(
-                        "历史记录无法读取（${surface["message"]?.jsonPrimitive?.contentOrNull}），已切换为只读，磁盘文件未改动。",
-                        "Unreadable session history (${surface["message"]?.jsonPrimitive?.contentOrNull}). Marked read-only without touching disk files."
+                        "历史记录无法读取（$errDetail），已切换为只读，磁盘文件未改动。",
+                        "Unreadable session history ($errDetail). Marked read-only without touching disk files."
                     ),
                     isError = true
                 )
@@ -927,9 +970,9 @@ class RuntimeSessionCoordinator(
         }
         val eventsArr = runCatching { surface["events"]?.jsonArray }.getOrNull()
         if (eventsArr != null) {
-            val folded = SurfaceHistoryFold.foldEvents(eventsArr)
-            val seenIds = HashSet<String>(folded.size * 2)
-            _messages.value = folded.mapIndexed { idx, turn ->
+            val folded = SurfaceHistoryFold.foldEvents(eventsArr, sessionId = sessionId)
+            val seenIds = HashSet<String>((folded.size + trailingPreservedMessages.size) * 2)
+            val historyMsgs = folded.mapIndexed { idx, turn ->
                 val uniqueId = if (seenIds.add(turn.id)) turn.id else "${turn.id}-$idx"
                 UiChatMessage(
                     id = uniqueId,
@@ -955,9 +998,11 @@ class RuntimeSessionCoordinator(
                     isUnknownOutcomeBanner = turn.interruptedUnknown
                 )
             }
+            val appended = trailingPreservedMessages.filter { seenIds.add(it.id) }
+            _messages.value = historyMsgs + appended
             lastSubmittedPromptText = _messages.value.lastOrNull { it.role == "user" }?.text
         } else {
-            _messages.value = emptyList()
+            _messages.value = trailingPreservedMessages
         }
     }
 
@@ -968,6 +1013,7 @@ class RuntimeSessionCoordinator(
     }
 
     private suspend fun closeSessionLocked(sessionId: String) {
+        sessionTransitionInProgress = true
         _sessionBusy.value = true
         try {
             runCatching {
@@ -978,6 +1024,7 @@ class RuntimeSessionCoordinator(
                 if (_activeSessionId.value == sessionId) {
                     clearFastChatState(cancelActive = true)
                     detachCurrentStreamBuffers()
+                    invalidateContextInspect()
                     _activeSessionId.value = null
                     _activeSessionReadOnly.value = false
                     _sessionAttached.value = false
@@ -986,8 +1033,6 @@ class RuntimeSessionCoordinator(
                     _configOptions.value = emptyList()
                     _usageUsed.value = 0L
                     _usageSize.value = 0L
-                    _contextInspect.value = null
-                    _contextInspectError.value = null
                     _slashCommands.value = emptyList()
                 }
                 syncActiveStreamingFlag()
@@ -998,6 +1043,7 @@ class RuntimeSessionCoordinator(
                 banner(t("无法关闭对话：${it.message}", "Cannot close session: ${it.message}"))
             }
         } finally {
+            sessionTransitionInProgress = false
             _sessionBusy.value = false
         }
     }
@@ -1009,6 +1055,7 @@ class RuntimeSessionCoordinator(
         }
         scope.launch {
             sessionOpMutex.withLock {
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 try {
                     settingsStore.update { cur ->
@@ -1033,6 +1080,7 @@ class RuntimeSessionCoordinator(
                     val msg = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
                     banner(t("归档操作失败：$msg", "Archive action failed: $msg"))
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
@@ -1046,6 +1094,7 @@ class RuntimeSessionCoordinator(
         }
         scope.launch {
             sessionOpMutex.withLock {
+                sessionTransitionInProgress = true
                 _sessionBusy.value = true
                 try {
                     runCatching {
@@ -1077,6 +1126,7 @@ class RuntimeSessionCoordinator(
                         banner(t("删除对话失败：$msg", "Failed to delete chat: $msg"))
                     }
                 } finally {
+                    sessionTransitionInProgress = false
                     _sessionBusy.value = false
                 }
             }
@@ -1086,6 +1136,7 @@ class RuntimeSessionCoordinator(
     private suspend fun detachAndSwitchAfterRemovalLocked(removedSessionId: String) {
         clearFastChatState(cancelActive = true)
         detachCurrentStreamBuffers()
+        invalidateContextInspect()
         _activeSessionId.value = null
         _activeSessionReadOnly.value = false
         _sessionAttached.value = false
@@ -1094,8 +1145,6 @@ class RuntimeSessionCoordinator(
         _configOptions.value = emptyList()
         _usageUsed.value = 0L
         _usageSize.value = 0L
-        _contextInspect.value = null
-        _contextInspectError.value = null
         _slashCommands.value = emptyList()
         lastSubmittedPromptText = null
 
@@ -1157,7 +1206,7 @@ class RuntimeSessionCoordinator(
             _contextInspectLoading.value = true
             _contextInspectError.value = null
             val res = runCatching { runtimeController.inspectContextFromBridge(sid) }
-            if (gen != contextInspectGen) return@launch
+            if (gen != contextInspectGen || sid != _activeSessionId.value) return@launch
             res.onSuccess { snap ->
                 _contextInspect.value = snap
                 if (snap.contextWindow > 0L && _usageSize.value == 0L) {
@@ -1391,11 +1440,19 @@ class RuntimeSessionCoordinator(
         val trimmed = input.trim()
         if (trimmed.isEmpty() || _streaming.value || _activeSessionReadOnly.value) return false
 
-        val acpReady = isRuntimeUsable() &&
-            !_sessionBusy.value &&
-            _sessionAttached.value &&
-            !_activeSessionId.value.isNullOrBlank()
-        if (!acpReady && !trimmed.startsWith("/") && settingsStore.hasApiKey.value && DshnNativeCore.isAvailable) {
+        if (shouldUseFastChatFallback(
+                runtimeState = runtimeStatus.value.state,
+                hasEverAttachedAcpSession = hasEverAttachedAcpSession,
+                sessionAttached = _sessionAttached.value,
+                activeSessionId = _activeSessionId.value,
+                sessionTransitionInProgress = sessionTransitionInProgress,
+                isEnvInstallBusy = environmentCoordinator.isInstallBusy(),
+                isRootfsReady = environmentCoordinator.isRootfsReady(),
+                hasApiKey = settingsStore.hasApiKey.value,
+                nativeCoreAvailable = DshnNativeCore.isAvailable,
+                trimmedInput = trimmed
+            )
+        ) {
             return sendFastChatPrompt(trimmed, appendUserBubble)
         }
 
@@ -1471,16 +1528,17 @@ class RuntimeSessionCoordinator(
             }
         }
 
-        val priorFastTurns = if (fastChatHasLocalTurns) {
-            FastChatHandoff.selectTurnsForHandoff(
+        val handoffSelection = if (fastChatHasLocalTurns) {
+            FastChatHandoff.selectTurnsWithMetadata(
                 messages = _messages.value.map { FastChatSourceMessage(it.id, it.role, it.text) },
                 excludeTrailingUserIfRetry = !appendUserBubble
             )
         } else {
-            emptyList()
+            FastChatHandoffSelection(emptyList())
         }
+        val priorFastTurns = handoffSelection.turns
         val wirePrompt = if (priorFastTurns.isNotEmpty()) {
-            FastChatHandoff.pack(priorFastTurns, trimmed)
+            FastChatHandoff.pack(priorFastTurns, trimmed, sessionId = sid)
         } else {
             trimmed
         }
@@ -1492,7 +1550,24 @@ class RuntimeSessionCoordinator(
             appendMessage(UiChatMessage("user-${UUID.randomUUID()}", "user", trimmed))
         }
         if (priorFastTurns.isNotEmpty()) {
-            banner(t("DSH 已就绪，已自动衔接极速直连上下文", "DSH ready — Fast Chat context handed off seamlessly"))
+            if (handoffSelection.truncated) {
+                val zhParts = buildList {
+                    if (handoffSelection.droppedTurns > 0) add("已省略较早的 ${handoffSelection.droppedTurns} 条消息")
+                    if (handoffSelection.clippedTurns > 0) add("已截断 ${handoffSelection.clippedTurns} 条超长消息")
+                }.joinToString("，")
+                val enParts = buildList {
+                    if (handoffSelection.droppedTurns > 0) add("omitted ${handoffSelection.droppedTurns} earlier turn(s)")
+                    if (handoffSelection.clippedTurns > 0) add("clipped ${handoffSelection.clippedTurns} long turn(s)")
+                }.joinToString(", ")
+                val notice = t(
+                    "DSH 已就绪，已衔接最近的极速直连上下文（受长度上限限制：$zhParts）",
+                    "DSH ready — handed off recent Fast Chat context (length cap reached: $enParts)"
+                )
+                banner(notice)
+                appendSystemMessage(notice)
+            } else {
+                banner(t("DSH 已就绪，已自动衔接极速直连上下文", "DSH ready — Fast Chat context handed off"))
+            }
         }
 
         val assistantId = "asst-${UUID.randomUUID()}"
@@ -1931,5 +2006,35 @@ class RuntimeSessionCoordinator(
                 isError = isError || isUnknownOutcome
             )
         )
+    }
+
+    companion object {
+        /**
+         * Rust Fast Chat direct-API fallback is ONLY permitted during the initial cold-start
+         * `STARTING` window before any ACP session has ever attached. Switching/creating/closing
+         * sessions, restarting/stopping the runtime, installing the bundled environment, or
+         * running slash commands must always go through the normal ACP guards.
+         */
+        internal fun shouldUseFastChatFallback(
+            runtimeState: RuntimeLifecycleState,
+            hasEverAttachedAcpSession: Boolean,
+            sessionAttached: Boolean,
+            activeSessionId: String?,
+            sessionTransitionInProgress: Boolean,
+            isEnvInstallBusy: Boolean,
+            isRootfsReady: Boolean,
+            hasApiKey: Boolean,
+            nativeCoreAvailable: Boolean,
+            trimmedInput: String
+        ): Boolean {
+            if (hasEverAttachedAcpSession) return false
+            if (sessionAttached || !activeSessionId.isNullOrBlank()) return false
+            if (sessionTransitionInProgress) return false
+            if (isEnvInstallBusy || !isRootfsReady) return false
+            if (runtimeState != RuntimeLifecycleState.STARTING) return false
+            if (trimmedInput.startsWith("/")) return false
+            if (!hasApiKey || !nativeCoreAvailable) return false
+            return true
+        }
     }
 }

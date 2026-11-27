@@ -1,5 +1,6 @@
 package dev.dshn.feature.settings
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
@@ -31,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginBundleInfo
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.ConfirmDialog
@@ -58,6 +62,67 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
+import java.util.Locale
+
+internal data class ParsedPluginSpecPreview(
+    val packageName: String,
+    val sourceZh: String,
+    val sourceEn: String
+)
+
+internal object PluginInstallPreview {
+    fun parseSpec(rawSpec: String): ParsedPluginSpecPreview {
+        val spec = rawSpec.trim()
+        return when {
+            spec.startsWith("/") || spec.startsWith("./") || spec.startsWith("../") || spec.startsWith("file:") -> {
+                val clean = spec.removePrefix("file:")
+                val base = clean.trimEnd('/').substringAfterLast('/').ifBlank { clean }
+                ParsedPluginSpecPreview(
+                    packageName = base,
+                    sourceZh = "容器本地路径：$clean",
+                    sourceEn = "Container local path: $clean"
+                )
+            }
+            spec.startsWith("github:") || spec.startsWith("git+") || spec.startsWith("https://") || spec.startsWith("http://") -> {
+                val short = spec.removePrefix("github:").removePrefix("git+")
+                    .substringAfter("://").trimEnd('/').removeSuffix(".git")
+                val pkg = short.substringAfterLast('/').ifBlank { short }
+                ParsedPluginSpecPreview(
+                    packageName = pkg,
+                    sourceZh = "Git / 远程源：$spec",
+                    sourceEn = "Git / remote source: $spec"
+                )
+            }
+            !spec.startsWith("@") && spec.contains("/") -> {
+                val repo = spec.substringBefore('#')
+                ParsedPluginSpecPreview(
+                    packageName = repo.substringAfterLast('/').ifBlank { repo },
+                    sourceZh = "GitHub 仓库：$spec",
+                    sourceEn = "GitHub repository: $spec"
+                )
+            }
+            else -> {
+                val pkgName = if (spec.startsWith("@")) {
+                    val secondAt = spec.indexOf('@', startIndex = 1)
+                    if (secondAt > 1) spec.substring(0, secondAt) else spec
+                } else {
+                    spec.substringBefore('@')
+                }.ifBlank { spec }
+                ParsedPluginSpecPreview(
+                    packageName = pkgName,
+                    sourceZh = "npm 仓库：$spec",
+                    sourceEn = "npm registry: $spec"
+                )
+            }
+        }
+    }
+}
+
+private sealed interface PendingPluginInstall {
+    data class Spec(val rawSpec: String, val preview: ParsedPluginSpecPreview) : PendingPluginInstall
+    data class OnDemandBundle(val bundle: PluginBundleInfo) : PendingPluginInstall
+    data class LocalArchive(val uri: Uri, val displayName: String, val sizeBytes: Long?) : PendingPluginInstall
+}
 
 @Composable
 fun PluginsScreen(
@@ -70,20 +135,31 @@ fun PluginsScreen(
     val busyName by vm.pluginsBusyName.collectAsStateWithLifecycle()
     val error by vm.pluginsError.collectAsStateWithLifecycle()
     val restartRequired by vm.pluginsRestartRequired.collectAsStateWithLifecycle()
+    val localStagingBytes by vm.localPluginStagingBytes.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     var installSpec by rememberSaveable { mutableStateOf("") }
+    var pendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
     var pendingRemove by remember { mutableStateOf<PluginBundleInfo?>(null) }
+    var confirmClearStaging by remember { mutableStateOf(false) }
 
     val localPluginPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            vm.importLocalPlugin(context, uri)
+            val displayName = LocalPluginImporter.resolveDisplayName(context, uri)
+                ?: uri.lastPathSegment
+                ?: "local-plugin"
+            val sizeBytes = LocalPluginImporter.resolveFileSize(context, uri)
+            pendingInstall = PendingPluginInstall.LocalArchive(uri, displayName, sizeBytes)
         }
     }
 
     val runtimeUsable = runtime.state == RuntimeLifecycleState.HEALTHY || runtime.state == RuntimeLifecycleState.DEGRADED
+
+    LaunchedEffect(Unit) {
+        vm.refreshLocalPluginStagingBytes()
+    }
 
     LaunchedEffect(runtimeUsable) {
         if (runtimeUsable) {
@@ -226,8 +302,12 @@ fun PluginsScreen(
                             )
                             Button(
                                 onClick = {
-                                    vm.installPlugin(installSpec) { ok ->
-                                        if (ok) installSpec = ""
+                                    val trimmed = installSpec.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        pendingInstall = PendingPluginInstall.Spec(
+                                            rawSpec = trimmed,
+                                            preview = PluginInstallPreview.parseSpec(trimmed)
+                                        )
                                     }
                                 },
                                 enabled = installSpec.isNotBlank() && busyName == null,
@@ -271,6 +351,20 @@ fun PluginsScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(tr("从本地导入插件包（.tgz / .tar.gz / .zip）", "Import local plugin package (.tgz / .tar.gz / .zip)"))
                         }
+                        if (localStagingBytes > 0L) {
+                            val mb = String.format(Locale.US, "%.1f", localStagingBytes / (1024.0 * 1024.0))
+                            TextButton(
+                                onClick = { confirmClearStaging = true },
+                                enabled = busyName == null,
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .testTag("plugins_clear_staging_button")
+                            ) {
+                                Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr("清理本地插件暂存（$mb MB）", "Clear local plugin staging ($mb MB)"))
+                            }
+                        }
                     }
                 }
             }
@@ -302,7 +396,7 @@ fun PluginsScreen(
                                 busy = busyName == bundle.name,
                                 anyBusy = busyName != null,
                                 onToggle = { vm.setPluginEnabled(bundle.name, it) },
-                                onInstall = { vm.installPlugin(bundle.name) },
+                                onInstall = { pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
                                 onRequestRemove = { pendingRemove = bundle }
                             )
                         }
@@ -348,7 +442,7 @@ fun PluginsScreen(
                                 busy = busyName == bundle.name || busyName == "__install__",
                                 anyBusy = busyName != null,
                                 onToggle = { vm.setPluginEnabled(bundle.name, it) },
-                                onInstall = { vm.installPlugin(bundle.name) },
+                                onInstall = { pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
                                 onRequestRemove = null
                             )
                         }
@@ -381,6 +475,69 @@ fun PluginsScreen(
                 }
             }
         }
+    }
+
+    pendingInstall?.let { req ->
+        val (pkgLabel, sourceZh, sourceEn) = when (req) {
+            is PendingPluginInstall.Spec -> Triple(
+                req.preview.packageName,
+                req.preview.sourceZh,
+                req.preview.sourceEn
+            )
+            is PendingPluginInstall.OnDemandBundle -> Triple(
+                if (req.bundle.displayName != req.bundle.name) "${req.bundle.displayName} (${req.bundle.name})" else req.bundle.name,
+                "DSH 官方按需包（经 pnpm 下载）",
+                "Official DSH on-demand bundle (via pnpm)"
+            )
+            is PendingPluginInstall.LocalArchive -> {
+                val sizeSuffix = req.sizeBytes?.let { bytes ->
+                    val kb = bytes / 1024.0
+                    if (kb >= 1024.0) String.format(Locale.US, " (%.1f MB)", kb / 1024.0)
+                    else String.format(Locale.US, " (%.0f KB)", kb.coerceAtLeast(1.0))
+                }.orEmpty()
+                Triple(
+                    req.displayName,
+                    "手机本地文件$sizeSuffix",
+                    "Local device archive$sizeSuffix"
+                )
+            }
+        }
+        ConfirmDialog(
+            title = tr("确认安装插件？", "Confirm plugin install?"),
+            text = tr(
+                "包名：$pkgLabel\n来源：$sourceZh\n\n安全提示：安装插件会在容器内以完整权限执行安装脚本（如 postinstall / prepare），并可访问工作区与已配置环境变量。请确认信任该来源后再继续。",
+                "Package: $pkgLabel\nSource: $sourceEn\n\nSecurity warning: installing a plugin runs its install scripts with full container privileges and access to your workspace and environment variables. Continue only if you trust this source."
+            ),
+            confirmLabel = tr("确认安装", "Install"),
+            onConfirm = {
+                when (req) {
+                    is PendingPluginInstall.Spec -> vm.installPlugin(req.rawSpec) { ok ->
+                        if (ok) installSpec = ""
+                    }
+                    is PendingPluginInstall.OnDemandBundle -> vm.installPlugin(req.bundle.name)
+                    is PendingPluginInstall.LocalArchive -> vm.importLocalPlugin(context, req.uri)
+                }
+                pendingInstall = null
+            },
+            onDismiss = { pendingInstall = null }
+        )
+    }
+
+    if (confirmClearStaging) {
+        ConfirmDialog(
+            title = tr("清理本地插件暂存？", "Clear local plugin staging?"),
+            text = tr(
+                "将删除 /root/.dsh/local-plugins/ 下的所有暂存归档与解压目录以释放空间。若已有本地插件依赖该暂存路径，后续重新安装时可能需要重新导入。",
+                "This deletes all staged archives and extracted folders under /root/.dsh/local-plugins/ to free disk space. Local plugins referencing these paths may need to be re-imported if reinstalled."
+            ),
+            confirmLabel = tr("清理", "Clear"),
+            destructive = true,
+            onConfirm = {
+                vm.clearLocalPluginStaging()
+                confirmClearStaging = false
+            },
+            onDismiss = { confirmClearStaging = false }
+        )
     }
 
     pendingRemove?.let { target ->

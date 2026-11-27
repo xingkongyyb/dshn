@@ -12,10 +12,10 @@ DSHN 是基于 Android 原生 Jetpack Compose (Material 3)、Rust 原生性能�
 
 版本号和分支名里的 **`perf`** 是 **Performance（性能优化版）** 的缩写（不是 Linux 的 `perf` 性能分析命令），代表 DSHN 面向移动端做的一整套**全链路提速、瘦身与降耗升级**：
 
-1. **热点下沉到 Rust 原生代码**：把原先在 JVM / Node 里最耗时的 4 件事——离线环境解压、容器冷启动前的极速直连对话、后台虚拟屏帧编码、跨容器 MCP 中继——全部用 AArch64 Rust 重写。
-2. **R8 极致裁剪**：启用 `stagingRelease` / `release` R8 代码优化与资源收缩，DEX 从 13 个 `54.71 MB` 降到 **1 个 `3.02 MB`（-94.5%）**，APK 从 `180 MB` 降至 **`120 MB`**（去掉 `115 MB` 离线环境包后 App 本体仅约 **`5.2 MB`**）。
-3. **冷启动与运行时加速**：主线程去阻塞 I/O、Node 24 V8 字节码编译缓存（`NODE_COMPILE_CACHE`）、MIT 许可的 DSH Sugar `profile-resolution` 引导加速、按需挂载 MCP 中继、40 ms 流式聚合刷新——在 Android 17（SM8850）实机上冷启动进入 **~95 ms**、常驻内存下降 **30%**。
-4. **“秒开即聊”且上下文无损衔接**：容器冷启动期间（约 2–3 秒），Rust 原生 `rustls` 客户端在约 **0.25 s** 内即可提供极速直连对话；容器就绪后自动通过结构化上下文交接（`FastChatHandoff`）把已聊轮次无损带入完整 DSH ACP 会话并持久化到 DSH 自身会话日志，重开历史自动还原为独立气泡。
+1. **热点下沉到 Rust 原生代码**：把原先在 JVM / Node 里最耗时的 4 件事——离线环境解压（含全路径符号链接越界校验）、容器冷启动前的极速直连对话、后台虚拟屏帧编码（`jpeg-encoder 0.6.1`）、跨容器 MCP 中继——全部用 AArch64 Rust 重写。
+2. **R8 极致裁剪**：启用 `devRelease`（本地开发签名）/ `release` R8 代码优化与资源收缩，DEX 从 13 个 `54.71 MB` 降到 **1 个约 `3 MB`（-94%）**，APK 从 `180 MB` 降至 **约 `120–126 MB`**（去掉 `115 MB` 离线环境包后 App 本体仅约 **`5–6 MB`**；真机实测原始记录见 [docs/device-tests/2026-11-27-vivo-v2618a-android17/](docs/device-tests/2026-11-27-vivo-v2618a-android17/)）。
+3. **冷启动与运行时加速**：主线程去阻塞 I/O、Node 24 V8 字节码编译缓存（`NODE_COMPILE_CACHE`）、MIT 许可的 DSH Sugar `profile-resolution` 引导加速、按需挂载 MCP 中继、40 ms 流式聚合刷新——`vivo V2618A`（Android 17）实机原始冷启动与内存数据见 [docs/device-tests/](docs/device-tests/2026-11-27-vivo-v2618a-android17/)。
+4. **冷启窗口“秒开即聊”与有界上下文衔接**：**仅在初次冷启动 `STARTING` 窗口且尚未连上任何 ACP 会话期间**，Rust 原生 `rustls` 客户端可提供极速直连对话（切换对话、重启/停止、安装环境期间绝不接管）；容器就绪后优先恢复上次选中的对话，再通过与会话绑定的结构化信封（`FastChatHandoff`，上限 16 轮 / 单轮 6,000 字 / 总计 24,000 字，发生截断或省略轮次时界面明确提示）衔接进 DSH 会话日志，重开历史自动还原为独立气泡。
 
 ---
 
@@ -30,7 +30,7 @@ DSHN 采用 **「Android Bionic 原生层 + Ubuntu glibc 用户态容器 + 静�
 │  ├─ Rust JNI 核心 libdshn_core.so (Bionic, 16KB 对齐, 2.16 MB, 零翻译零开销)       │
 │  │    ├─ extractor.rs : APK 零拷贝切片流式解压 (.tar.gz/.tar.zst) + 硬件 SHA-256   │
 │  │    ├─ fast_chat.rs : rustls + ring 极速直连 SSE 对话 (~0.25 s 可用)             │
-│  │    └─ frame.rs     : RGBA DirectByteBuffer → FNV-1a 脏帧跳过 → SIMD JPEG        │
+│  │    └─ frame.rs     : RGBA DirectByteBuffer → FNV-1a 脏帧跳过 → Rust JPEG        │
 │  ├─ DeviceBridgeMcpServer (私有 UDS: files/bridge/device-mcp.sock, 0600)          │
 │  └─ VirtualDisplayController (经已授权 Root 或无线 ADB 驱动独立后台虚拟屏)          │
 └─────────────────────────────┬──────────────────────────┬──────────────────────────┘
@@ -64,11 +64,11 @@ DSHN 采用 **「Android Bionic 原生层 + Ubuntu glibc 用户态容器 + 静�
   - **清爽模型与思考强度选择器**：合并为单一胶囊下拉菜单，去掉冗长英文简介，支持一键切换模型与中文化思考强度档位。
   - **上下文百分比交互透视弹窗**：点击输入框旁的百分比圆环，实时弹出当前会话的上下文占用与三段占比条（系统提示词 / 工具 / 对话消息）、**Prompt 缓存命中率**（按 DSH `sessionProjections` 精确口径计算，含缓存读取/写入/未命中/输出与最近一轮命中率）、可展开复制的 **System Prompt** 分段与动态运行时上下文、已挂载 **Tools**（标注内置 / `MCP` / 按需加载）以及已发现的 **Skills**。
   - **多会话持久化与恢复**：经 `--patch` 插件 `dshn-session-bridge.mjs` 读取真实 DSH 会话列表与 surface 历史折叠（损坏文件只读展示、绝不挪动或篡改原文件），支持斜杠命令补全与 `ask_user_question` 原生弹窗。
-- **DSH 原生插件管理（含本地导入）**：
+- **DSH 原生插件管理（含本地导入与安装确认）**：
   - 侧边栏抽屉与「设置 → 智能体 → 插件管理」双入口，直接对接 DSH `0.2.2-rc.5` 内置的 `pluginManager` 服务。
-  - 支持直接离线开关随 DSH 内置的 16 个官方可选插件包，支持输入 npm 包名 / GitHub 仓库或通过 Android 文件选择器导入本地插件包（`.tgz` / `.tar.gz` / `.zip`，自动校验魔数与防路径穿越）安装/卸载插件，自动检测容器内 `pnpm` 并提供一键补装，以及 ACP 非热重载场景下的重启生效引导。
+  - 支持直接离线开关随 DSH 内置的 16 个官方可选插件包，支持输入 npm 包名 / GitHub 仓库或通过 Android 文件选择器导入本地插件包（`.tgz` / `.tar.gz` / `.zip`，自动校验魔数、防路径穿越、256 MB 暂存上限与一键清理）安装/卸载插件；**所有安装路径均先弹确认框显示包名、来源并明确提示会在容器内以完整权限执行安装脚本**，同时提供一键补装 `pnpm` 与重启生效引导。
 - **Android 14+–17 多分辨率后台虚拟屏**：
-  - 通过已授权 Root 或无线 ADB（`shell,v2,raw:`）启动独立 `VirtualDisplayAgent`，直接经 `DisplayManager` 创建受信任虚拟屏并结合 `UiAutomation`、`InputManager` 与 Rust JPEG 实现不打扰主屏的后台操控与实时预览，绕过 OriginOS 等厂商对 `overlay_display_devices` 的限制；支持 5 档持久化分辨率预设（`540×960` / `720×1280` / `900×1600` / `1080×1920` / `1280×720` 横屏）热切换。
+  - 通过已授权 Root 或无线 ADB（`shell,v2,raw:`）启动独立 `VirtualDisplayAgent`，直接经 `DisplayManager` 创建受信任虚拟屏并结合 `UiAutomation`、`InputManager` 与 Rust JPEG（`jpeg-encoder 0.6.1`）实现不打扰主屏的后台操控与实时预览，绕过 OriginOS 等厂商对 `overlay_display_devices` 的限制；支持 5 档持久化分辨率预设热切换、逐次确认与完整审计日志写入，并对观测/截屏/读屏调用实施 250 ms 限频保护。
 - **独立 `:runtime` 进程守护与环境事务**：
   - `specialUse` 前台服务 + 单写文件锁 + `stderr` 环形日志 + 5 秒看门狗 + 有界重启 + 中断轮次 `TOOL_OUTCOME_UNKNOWN` 保护；内置离线环境事务解压、旧版 `.credentials.yaml` 自动迁移、版本快照与格式兼容回滚。
 - **双模式隔离终端与安全默认值**：
@@ -84,12 +84,14 @@ DSHN 采用 **「Android Bionic 原生层 + Ubuntu glibc 用户态容器 + 静�
 
 ## 构建与测试
 
-环境要求：JDK 21、Android SDK Platform 36（`compileSdk 36`、`minSdk 30`、`arm64-v8a`）；预编译 Rust `.so` 已随仓库提供，如需重编 Rust 核心另需 Rust 工具链与 Android NDK r27c。
+环境要求：JDK 21、Android SDK Platform 36（`compileSdk 36`、`minSdk 30`、`arm64-v8a`）；预编译 Rust `.so` 已随仓库提供（编译器版本、构建命令与 SHA-256 见 [rust-perf-and-virtual-display.md](docs/architecture/rust-perf-and-virtual-display.md)），如需重编 Rust 核心另需 Rust 工具链与 Android NDK r27c。
 
 ```bash
-./gradlew testDebugUnitTest :app:assembleStagingRelease
+./gradlew testDebugUnitTest :app:assembleDevRelease
 # 开发期跳过 115 MB 离线环境资产打包（APK 约 5 MB）：
-./gradlew :app:assembleStagingRelease -PdshnSkipBundledEnv=true
+./gradlew :app:assembleDevRelease -PdshnSkipBundledEnv=true
 ```
 
-许可证、第三方声明与 Ubuntu rootfs GPL 源码书面提供条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+> **签名提示（`devRelease`）**：`devRelease` 是开启了 R8 优化与资源收缩的**本地开发测试版**（`versionNameSuffix = "-dev"`），使用本机 debug keystore 签名，**不能与正式签名版（`release`）或另一台电脑编译的包互相覆盖安装**（如需切换请先卸载旧包，或为 `release` 配置正式签名密钥）。
+
+许可证、第三方声明与 Ubuntu rootfs GPL 源码书面提供条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，真机实测原始记录见 [docs/device-tests/2026-11-27-vivo-v2618a-android17/](docs/device-tests/2026-11-27-vivo-v2618a-android17/)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。

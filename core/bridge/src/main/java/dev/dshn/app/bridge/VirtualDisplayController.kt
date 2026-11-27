@@ -371,13 +371,13 @@ class VirtualDisplayController(
         val settings = settingsStore.current()
         val apkPath = context.applicationInfo.sourceDir
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
+        validateAgentPaths(apkPath, nativeLibDir)
 
         // 1. Prefer authorized Root when Root Bridge is enabled.
         if (settings.allowRootBridge && rootAuthManager.isAuthorized(settings.rootSessionTtlMinutes)) {
             val su = rootAuthManager.state.value.suBinaryPath
             if (!su.isNullOrBlank()) {
-                val cmd = "CLASSPATH='$apkPath' /system/bin/app_process /system/bin " +
-                    "dev.dshn.app.bridge.virtualdisplay.VirtualDisplayAgent --native-lib-dir '$nativeLibDir'"
+                val cmd = buildAgentShellCommand(apkPath, nativeLibDir)
                 val proc = withContext(Dispatchers.IO) {
                     ProcessBuilder(su, "-c", cmd).redirectErrorStream(false).start()
                 }
@@ -507,6 +507,24 @@ class VirtualDisplayController(
 
     companion object {
         private val wireJson = Json { ignoreUnknownKeys = true; isLenient = true }
+        private val UNSAFE_PATH_CHARS = setOf('\'', '"', '`', '$', ';', '&', '|', '<', '>', '\n', '\r', '\u0000')
+
+        /** Validates APK and native-lib paths before interpolating into shell single quotes (shared by Root and ADB). */
+        internal fun validateAgentPaths(apkPath: String, nativeLibDir: String) {
+            validateSinglePath(apkPath, "apkPath")
+            validateSinglePath(nativeLibDir, "nativeLibDir")
+        }
+
+        private fun validateSinglePath(path: String, label: String) {
+            require(path.isNotBlank() && path.startsWith("/")) { "Invalid $label: must be an absolute path" }
+            require(path.none { it in UNSAFE_PATH_CHARS }) { "Unsafe path characters in $label" }
+        }
+
+        internal fun buildAgentShellCommand(apkPath: String, nativeLibDir: String): String {
+            validateAgentPaths(apkPath, nativeLibDir)
+            return "CLASSPATH='$apkPath' /system/bin/app_process /system/bin " +
+                "dev.dshn.app.bridge.virtualdisplay.VirtualDisplayAgent --native-lib-dir '$nativeLibDir'"
+        }
 
         /** Parses a `DSHN_VD:{...}` protocol line, ignoring noisy shell banners/warnings. */
         internal fun parseWireLine(rawLine: String): JsonObject? {

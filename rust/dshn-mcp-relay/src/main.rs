@@ -3,8 +3,9 @@
 //! replacing spawning a full Node 24 V8 process per ACP session inside bxroot.
 //!
 //! Because static musl binaries do not load LD_PRELOAD shims (bxroot path translation),
-//! this relay tries `DSHN_DEVICE_MCP_SOCK` first and transparently falls back to the
-//! canonical host Android path `DSHN_DEVICE_MCP_HOST_SOCK` (direct kernel UDS, zero overhead).
+//! this relay tries the canonical host Android path `DSHN_DEVICE_MCP_HOST_SOCK` first
+//! (direct kernel UDS, zero overhead), then falls back to `DSHN_DEVICE_MCP_SOCK` and the
+//! default host/container socket paths.
 
 use std::env;
 use std::io::{self, Read, Write};

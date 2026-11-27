@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
 > 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双层混合架构（Android Bionic + Rust 原生性能核心 / `bxroot` + Ubuntu 24.04 glibc 容器）+ 原生 Compose UI + 标准 ACP 协议。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-11-27（`feat/rust-perf-engine` / `v0.4.0-perf`：Rust 原生性能核心、R8 裁剪、Android 14+–17 多分辨率后台虚拟屏、DSH 插件管理与本地包导入、交互式上下文与缓存命中率透视、Fast Chat 无损上下文衔接、长流式防截断与 CI 扩展，详见 [docs/architecture/rust-perf-and-virtual-display.md](docs/architecture/rust-perf-and-virtual-display.md)）。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-11-27（`feat/rust-perf-engine` / `v0.4.0-perf`：Rust 原生性能核心、R8 裁剪、Android 14+–17 多分辨率后台虚拟屏、DSH 插件管理与本地包导入、交互式上下文与缓存命中率透视、Fast Chat 冷启有界上下文衔接、对话归档/删除、长流式防截断与安全加固，详见 [docs/architecture/rust-perf-and-virtual-display.md](docs/architecture/rust-perf-and-virtual-display.md) 与 [docs/device-tests/2026-11-27-vivo-v2618a-android17/](docs/device-tests/2026-11-27-vivo-v2618a-android17/)）。
 
 ---
 
@@ -11,7 +11,7 @@
 DSHN 让用户在手机上拥有一个完整的 DSH 编码智能体：原生界面对话、流式输出、工具调用、审批、插件管理、上下文与缓存命中率透视，agent 在手机本地的 Ubuntu 容器里执行真实命令。
 
 - **与 DSHA 的区别**：DSHA 是 WebView 包壳（web 崩溃 / UI 不符安卓习惯 / 更新易损坏）；DSHN 全原生 Compose，经标准 ACP 协议与只增式 `--patch` 桥接驱动 DSH，功能集成不改上游源码，内置事务化离线环境。
-- **什么是 `perf`（`v0.4.0-perf` / `feat/rust-perf-engine`）**：`perf` 是 **Performance（性能优化版）** 的缩写，并非 Linux `perf` 工具，指面向移动端做的四项系统级性能优化：① 将解压 / 极速直连 / 虚拟屏编码 / MCP 中继 4 个热点下沉到 AArch64 **Rust 原生库**；② 启用 **R8 Release 裁剪**（DEX `-94.5%`、APK `-60 MB`）；③ 冷启动与容器引导加速（主线程去 I/O、`NODE_COMPILE_CACHE`、幂等 MIT `profile-resolution` 加速、40 ms 流式聚合与 O(N) Markdown 渲染，Android 17 冷启动进入 `~95 ms`、内存降 `30%`）；④ 容器冷启期间由 Rust 极速直连提供约 `0.25 s` 秒开对话，并在容器就绪后经 `FastChatHandoff` 无损衔接至 DSH 会话。
+- **什么是 `perf`（`v0.4.0-perf` / `feat/rust-perf-engine`）**：`perf` 是 **Performance（性能优化版）** 的缩写，并非 Linux `perf` 工具，指面向移动端做的四项系统级性能优化：① 将解压 / 极速直连 / 虚拟屏编码 / MCP 中继 4 个热点下沉到 AArch64 **Rust 原生库**；② 启用 **R8 Release 裁剪**（DEX 降约 `94%`、APK 瘦身约 `54–60 MB`）；③ 冷启动与容器引导加速（主线程去 I/O、`NODE_COMPILE_CACHE`、幂等 MIT `profile-resolution` 加速、40 ms 流式聚合与 O(N) Markdown 渲染，实机原始日志见 `docs/device-tests/`）；④ 初次冷启窗口期间由 Rust 极速直连先行回复，容器就绪后优先恢复上次对话并经会话绑定的 `FastChatHandoff` 有界衔接（上限 16 轮 / 24,000 字，超限时界面明确提示）。
 
 **核心设计文档**：`Documents/1/_docs/DSHN原生安卓应用设计_20261109.md`（v2 审计修订版）
 **架构专题文档**：[docs/architecture/rust-perf-and-virtual-display.md](docs/architecture/rust-perf-and-virtual-display.md)、[docs/architecture/modularization.md](docs/architecture/modularization.md)
@@ -47,18 +47,18 @@ DSH：Hello! It's great to meet you — how can I help today?
 | 设计模块 | 完成度 | 说明 |
 |---|---|---|
 | §7.1 integration-client（ACP） | 🟢 100% | 纯 Kotlin `AcpClient`：`initialize` / `session/new` / `session/resume` / `session/list` / `session/close` / `set_config_option` / `mcpServers` / `request_permission` / `badLines` 监测；stdout 内联有序投递 + 无界 `Channel` + `LargePayloadXfer` 消除长输出尾块截断 |
-| §7.2 session-history | 🟢 100% | 只增式 `--patch` Cordis 插件 `dshn-session-bridge.mjs`（UDS `/run/dshn-bridge/session-bridge.sock`）+ `SurfaceHistoryFold` + `FastChatHandoff` 无损拆包；损坏文件只读标记，不挪不改 |
+| §7.2 session-history | 🟢 100% | 只增式 `--patch` Cordis 插件 `dshn-session-bridge.mjs`（UDS `/run/dshn-bridge/session-bridge.sock`）+ `SurfaceHistoryFold` + 会话绑定的 `FastChatHandoff` 有界拆包 + 归档与永久删除；损坏文件只读标记，不挪不改 |
 | §7.3 runtime-supervisor | 🟢 95% | 独立 `:runtime` 进程 `RuntimeService`（AIDL）+ `RuntimeSupervisor`：单写文件锁 + 孤儿 PID 清理 + stderr 环形日志 + 5s 看门狗 + 60s 内最多 3 次有界重启 + `TOOL_OUTCOME_UNKNOWN` + `@file:` 大负载传输 |
-| §7.4 env-manager | 🟢 90% | `EnvManager` + Rust `extractor.rs`：APK 内置离线包（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim DSH `0.2.2-rc.5`）零拷贝 SHA-256 事务解压、`opt/dshn/` 同步、旧版 `.credentials.yaml` 迁移、两阶段 `~/.dsh` 快照与 `session.vN` 回滚兼容校验、容器自检（待补多版本目录切换与协议 `initialize` 升级冒烟） |
-| §7.5 device-bridge | 🟢 95% | `DeviceBridgeMcpServer`（UDS `device-mcp.sock` + 静态 Rust `dshn-mcp-relay`）：13 个固定工具默认全关；无障碍读屏/操控 + **Android 14+–17 后台虚拟屏（`DisplayManager` + `UiAutomation` + `InputManager` + Rust SIMD JPEG + 5 档可选分辨率，已绕过 OriginOS `overlay_display_devices` 禁用限制）** + 无线 ADB（NSD/TLS/`tcpip 5555` + `AdbArgvPolicy`）+ 可选标准 `su` Root（`RootCommandPolicy`）+ `ConfirmationBroker` + `AuditLogger`（待补文件交换、通知/分享工具与 SPAKE2+ 配对） |
-| §7.6 app-ui | 🟢 100% | 对话优先的原生 Material 3 UI（11 模块）：首启向导（`SetupScreen`）→ 对话主页（`ChatScreen`，左侧抽屉按日期分组会话 + 搜索 + 插件管理入口、O(N) Markdown 渲染、思考/工具卡片、单行模型与思考强度下拉菜单、**交互式上下文与缓存命中率透视弹窗**）→ **插件管理页（`PluginsScreen`，16 内置包开关 / npm / GitHub / SAF 本地 `.tgz`·`.zip` 导入 / 一键装 `pnpm`）**、分组设置页、`DeviceBridgeScreen`（含实时虚拟屏预览与分辨率切换）、`TerminalScreen`、`DeviceLabScreen` |
+| §7.4 env-manager | 🟢 90% | `EnvManager` + Rust `extractor.rs`：APK 内置离线包（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim DSH `0.2.2-rc.5`）零拷贝 SHA-256 事务解压（全路径符号链接越界防护）、`opt/dshn/` 同步、旧版 `.credentials.yaml` 迁移、两阶段 `~/.dsh` 快照与 `session.vN` 回滚兼容校验、容器自检（待补多版本目录切换与协议 `initialize` 升级冒烟） |
+| §7.5 device-bridge | 🟢 95% | `DeviceBridgeMcpServer`（UDS `device-mcp.sock` + 静态 Rust `dshn-mcp-relay`）：13 个固定工具默认全关；无障碍读屏/操控 + **Android 14+–17 后台虚拟屏（`DisplayManager` + `UiAutomation` + `InputManager` + Rust JPEG `jpeg-encoder 0.6.1` + 5 档可选分辨率 + 全动作 `allowed_once` 审计 + 250 ms 观测限频，已绕过 OriginOS `overlay_display_devices` 禁用限制）** + 无线 ADB（NSD/TLS/`tcpip 5555` + `AdbArgvPolicy`）+ 可选标准 `su` Root（`RootCommandPolicy`）+ `ConfirmationBroker` + `AuditLogger`（待补文件交换、通知/分享工具与 SPAKE2+ 配对） |
+| §7.6 app-ui | 🟢 100% | 对话优先的原生 Material 3 UI（11 模块）：首启向导（`SetupScreen`）→ 对话主页（`ChatScreen`，左侧抽屉按日期分组会话 + 搜索 + 归档/删除 + 插件管理入口、O(N) Markdown 渲染、思考/工具卡片、单行模型与思考强度下拉菜单、**交互式上下文与缓存命中率透视弹窗**）→ **插件管理页（`PluginsScreen`，16 内置包开关 / npm / GitHub / SAF 本地 `.tgz`·`.zip` 导入且安装前均弹权限确认框 + 256 MB 暂存上限与清理 / 一键装 `pnpm`）**、分组设置页、`DeviceBridgeScreen`（含实时虚拟屏预览与分辨率切换）、`TerminalScreen`、`DeviceLabScreen` |
 | §8 威胁模型/bind 集 | 🟢 100% | 仅 bind `/dev` `/proc` `/sys` 与 `0700` `files/bridge:/run/dshn-bridge`（可选显式工作区），禁用备份导出；`files/security/` 出 bind 集且 Root 全模式硬禁；UDS 权限 `0600`；ADB/Root 严苛 `argv` 白名单与逐次确认 |
 | §9 保活 | 🟢 90% | `foregroundServiceType="specialUse"` + 轮次内 `PARTIAL_WAKE_LOCK` + 通知权限/电池白名单引导 + 幽灵进程 `device_config` 指引（含 Root 一键修复） |
-| §16 开源设施 | 🟢 95% | `LICENSE` (MIT)、`THIRD_PARTY_NOTICES.md`（含 Ubuntu GPL 源码要约、Node `24.22.3` 与非官方商标声明）、`CHANGELOG.md`、中英双语 `README`、GitHub Actions CI（覆盖 JS 语法、Rust 单测、JVM 单测与 R8 `stagingRelease`）、Issue/PR 模板；待正式 Release 签名（P3-6） |
+| §16 开源设施 | 🟢 95% | `LICENSE` (MIT)、`THIRD_PARTY_NOTICES.md`（含 Ubuntu GPL 源码要约、Node `24.22.3`、`jpeg-encoder 0.6.1` 与非官方商标声明）、`CHANGELOG.md`、中英双语 `README`、GitHub Actions CI（覆盖 JS 语法、Rust 单测、JVM 单测与 R8 `devRelease`，注：CI 不重新生成预编译 `.so`）、Issue/PR 模板；待正式 Release 签名（P3-6） |
 
 **后台虚拟屏演进说明**：
 - 2026-11-13 P2-3 初次 spike 证实 OriginOS 禁用了 `settings put global overlay_display_devices`。
-- **2026-11-27 `v0.4.0-perf` 已彻底攻克**：改为通过已授权 Root 或无线 ADB（`shell,v2,raw:`）启动 `app_process` 代理 `VirtualDisplayAgent`，直接调用 `DisplayManager.createVirtualDisplay` + `ImageReader` + `UiAutomation` + `InputManager` + Rust SIMD JPEG，在 Android 16/17 两台 vivo 真机实测均流畅通过（`37 ms` 建屏、`39.9 ms` 截屏+树、`3.7 ms` 脏帧跳过），并支持 5 档分辨率预设热切换。
+- **2026-11-27 `v0.4.0-perf` 已彻底攻克**：改为通过已授权 Root 或无线 ADB（`shell,v2,raw:`）启动 `app_process` 代理 `VirtualDisplayAgent`，直接调用 `DisplayManager.createVirtualDisplay` + `ImageReader` + `UiAutomation` + `InputManager` + Rust JPEG（`jpeg-encoder 0.6.1`），在 Android 16/17 两台 vivo 真机实测均流畅通过，并支持 5 档分辨率预设热切换。
 - 实测内核 `6.1.145-android14-11-maybe-dirty` 在 `bxroot` 内仍不支持 Landlock（`landlock-run` 退 125）：`bash` 执行需使用 `danger-full-access`，`workspace-write` 与 `read-only` 依靠 `fs-sandbox` + 审批拦截。
 
 ---
@@ -76,7 +76,7 @@ DSHN 采用 **双进程隔离**（`:app` UI 进程与 `:runtime` 容器守护进
 │  ├─ ChatScreen（模型选择 / 上下文与缓存命中率透视弹窗 / 流式渲染 / 工具与提问卡片）             │
 │  ├─ PluginsScreen（抽屉 + 设置双入口：DSH pluginManager 开关/装卸/一键补装 pnpm）              │
 │  ├─ DeviceBridgeScreen + VirtualDisplayController（Root / 无线 ADB 后台虚拟屏与实时预览）      │
-│  ├─ DshnNativeCore ──JNI──▶ libdshn_core.so（零拷贝解压 / 0.25s 极速直连 / SIMD JPEG）         │
+│  ├─ DshnNativeCore ──JNI──▶ libdshn_core.so（零拷贝解压 / 极速直连 / Rust JPEG）               │
 │  └─ DeviceBridgeMcpServer（UDS: files/bridge/device-mcp.sock, 0600）                          │
 └───────────────────────────────┬────────────────────────────────┬──────────────────────────────┘
                                 │ AIDL + Unix Socket             │ su / ADB shell,v2,raw
@@ -131,8 +131,11 @@ gradle assembleDebug
 ### 4.3 安装与容器准备
 
 ```bash
-adb install -r app/build/outputs/apk/stagingRelease/app-stagingRelease.apk
+# 本地开发 R8 裁剪测试版（使用本机 debug keystore 签名，不能与正式 release 版或他机构建互相覆盖安装）
+adb install -r app/build/outputs/apk/devRelease/app-devRelease.apk
 ```
+
+> **签名提醒**：`devRelease`（原 `stagingRelease`）开启了完整 R8 裁剪但仍使用本机调试密钥签名（`versionNameSuffix = "-dev"`），仅适合本机开发/测试装机；换机编译或切换至正式签名 `release` 前需先卸载旧包。
 
 APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2.2-rc.5`（ACP Slim，见 `vendor/env/PROVENANCE.md`），首次打开 App 后在向导中一键通过 Rust `extractor.rs` 事务化校验并离线解压就绪，**不再需要电脑 `adb push` rootfs**。若开发期加了 `-PdshnSkipBundledEnv=true`，仍可按设置页「手动准备步骤（ADB）」推送。
 

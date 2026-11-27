@@ -30,9 +30,12 @@ android {
                 "proguard-rules.pro"
             )
         }
-        create("stagingRelease") {
+        // R8-minified developer/testing build signed with the local machine's debug keystore.
+        // WARNING: Cannot upgrade-install over an official `release` APK or across different build hosts.
+        create("devRelease") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
+            versionNameSuffix = "-dev"
             matchingFallbacks += listOf("release")
         }
     }

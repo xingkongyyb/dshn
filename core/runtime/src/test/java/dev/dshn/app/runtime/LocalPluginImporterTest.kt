@@ -1,6 +1,7 @@
 package dev.dshn.app.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,5 +109,40 @@ class LocalPluginImporterTest {
             input = ByteArrayInputStream(zipWithoutPkg)
         )
         assertTrue(zipRes.isFailure)
+    }
+
+    @Test
+    fun enforcesTotalStagingQuotaAndSupportsCleanup() {
+        val rootfs = tmp.newFolder("ubuntu")
+        val gzPayload = ByteArrayOutputStream().use { baos ->
+            GZIPOutputStream(baos).use { it.write(ByteArray(4096) { 0x41 }) }
+            baos.toByteArray()
+        }
+        val first = LocalPluginImporter.stageLocalPluginStream(
+            rootfs = rootfs,
+            displayName = "plugin-old.tgz",
+            input = ByteArrayInputStream(gzPayload),
+            maxTotalStagingBytes = 10_000L
+        ).getOrThrow()
+        // Ensure deterministic oldest mtime
+        first.stagingEntry.setLastModified(System.currentTimeMillis() - 60_000L)
+
+        // Second import with tiny cap forces eviction of the older staged file while keeping the new one
+        val second = LocalPluginImporter.stageLocalPluginStream(
+            rootfs = rootfs,
+            displayName = "plugin-new.tgz",
+            input = ByteArrayInputStream(gzPayload),
+            maxTotalStagingBytes = gzPayload.size.toLong() + 10L
+        ).getOrThrow()
+
+        assertFalse("Old staged tarball should have been evicted by quota", first.stagingEntry.exists())
+        assertTrue("Newly staged tarball must remain preserved", second.stagingEntry.exists())
+        assertEquals(second.stagingEntry.length(), LocalPluginImporter.stagingUsageBytes(rootfs))
+
+        // Delete failed/manual artifact cleanup
+        val (removedCount, freedBytes) = LocalPluginImporter.clearStagingDir(rootfs)
+        assertEquals(1, removedCount)
+        assertEquals(second.stagingEntry.length().takeIf { false } ?: gzPayload.size.toLong(), freedBytes)
+        assertEquals(0L, LocalPluginImporter.stagingUsageBytes(rootfs))
     }
 }

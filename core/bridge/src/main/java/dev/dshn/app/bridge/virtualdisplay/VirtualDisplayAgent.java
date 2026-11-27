@@ -79,6 +79,8 @@ public final class VirtualDisplayAgent {
     private final Object frameLock = new Object();
     private Image latestImage;
     private long latestImageUptimeMs = 0L;
+    private long lastFallbackUptimeMs = 0L;
+    private long lastFallbackHash = 0L;
     private volatile boolean closed = false;
 
     private HandlerThread uiThread;
@@ -486,8 +488,8 @@ public final class VirtualDisplayAgent {
                 return new FrameCapture(jpeg, dstW, dstH, outHash[0], uptime, false, true);
             }
 
-            // Fallback Android Bitmap path (skip re-encoding if ImageReader timestamp is unchanged)
-            if (previousHash != 0L && (previousHash >>> 16) == uptime) {
+            // Fallback Android Bitmap path (skip re-encoding if ImageReader timestamp and last fallback hash match)
+            if (isFallbackFrameUnchanged(previousHash, lastFallbackHash, uptime, lastFallbackUptimeMs)) {
                 return new FrameCapture(null, dstW, dstH, previousHash, uptime, true, false);
             }
             int rowPadding = rowStride - pixelStride * width;
@@ -505,9 +507,32 @@ public final class VirtualDisplayAgent {
             if (cropped != raw) cropped.recycle();
             raw.recycle();
             byte[] jpeg = baos.toByteArray();
-            long fallbackHash = (uptime << 16) ^ jpeg.length;
+            long fallbackHash = computeFallbackFrameHash(uptime, jpeg.length);
+            lastFallbackUptimeMs = uptime;
+            lastFallbackHash = fallbackHash;
             return new FrameCapture(jpeg, dstW, dstH, fallbackHash, uptime, false, false);
         }
+    }
+
+    public static boolean isFallbackFrameUnchanged(
+        long previousHash,
+        long recordedFallbackHash,
+        long currentUptimeMs,
+        long recordedFallbackUptimeMs
+    ) {
+        return previousHash != 0L
+            && recordedFallbackHash != 0L
+            && previousHash == recordedFallbackHash
+            && currentUptimeMs == recordedFallbackUptimeMs;
+    }
+
+    public static long computeFallbackFrameHash(long uptimeMs, int jpegLength) {
+        long h = 0xcbf29ce484222325L;
+        h ^= uptimeMs;
+        h *= 0x100000001b3L;
+        h ^= (jpegLength & 0xFFFFFFFFL);
+        h *= 0x100000001b3L;
+        return h == 0L ? 1L : h;
     }
 
     private JSONObject dumpDisplayTree(int maxNodes) throws Exception {
@@ -824,6 +849,9 @@ public final class VirtualDisplayAgent {
                 try { latestImage.close(); } catch (Exception ignored) {}
                 latestImage = null;
             }
+            latestImageUptimeMs = 0L;
+            lastFallbackUptimeMs = 0L;
+            lastFallbackHash = 0L;
             frameLock.notifyAll();
         }
         if (virtualDisplay != null) {

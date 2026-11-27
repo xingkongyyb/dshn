@@ -34,11 +34,11 @@
 ```text
 ┌──────────────────────── :app 进程 (Android Bionic · Kotlin/Compose) ─────────┐
 │  MainActivity / ChatScreen (上下文透视弹窗) / PluginsScreen / DeviceBridge    │
-│  ├─ RuntimeSessionCoordinator (40ms 流式聚合 + 0.25s Rust 极速直连回退)       │
+│  ├─ RuntimeSessionCoordinator (40ms 流式聚合 + 仅冷启窗口 Rust 极速直连)        │
 │  ├─ DshnNativeCore ──JNI──▶ libdshn_core.so (Rust, 16KB 对齐, 2.16 MB)        │
 │  │    ├─ extractor.rs  : 零拷贝 APK 切片流式解压 (.tar.gz / .tar.zst) + SHA256│
 │  │    ├─ fast_chat.rs  : 原生 rustls/ring TLS + 零拷贝 SSE 极速直连           │
-│  │    └─ frame.rs      : RGBA DirectByteBuffer → FNV-1a 脏帧跳过 → SIMD JPEG  │
+│  │    └─ frame.rs      : RGBA DirectByteBuffer → FNV-1a 脏帧跳过 → Rust JPEG  │
 │  ├─ DeviceBridgeMcpServer (宿主机 UDS: files/bridge/device-mcp.sock, 0600)    │
 │  └─ VirtualDisplayController (Root su 或 Wireless ADB shell,v2,raw 双向管道)  │
 └───────────────────────────┬──────────────────────────┬───────────────────────┘
@@ -65,9 +65,9 @@ Cargo 工作区位于 [rust/Cargo.toml](../../rust/Cargo.toml)，包含两个独
 
 | 模块 | 职责 | 关键实现 |
 |---|---|---|
-| [extractor.rs](../../rust/dshn-core/src/extractor.rs) | 离线环境高速流式解压 | 直接对 `base.apk` 未压缩 `.bin` 资产切片做 `File` 偏移读取（免二次拷贝），单趟完成 SHA-256 校验、`flate2`/`zlib-rs` 或 `ruzstd` 解压、父目录缓存去重及原生 POSIX `chmod`/`symlink` |
-| [fast_chat.rs](../../rust/dshn-core/src/fast_chat.rs) | 容器冷启期间极速直连对话 | `ureq` + `rustls` + `ring`（ARMv8 硬件加密指令）直连 DeepSeek API，零拷贝 SSE 行解析实时回调 Kotlin；容器就绪后由 `FastChatHandoff` 把已聊轮次无损并入首个 DSH ACP prompt，并在历史重载时经 `SurfaceHistoryFold` 还原为独立消息，守住 DSH 单一会话权威 |
-| [frame.rs](../../rust/dshn-core/src/frame.rs) | 后台虚拟屏零拷贝帧编码 | JNI 直接读取 `ImageReader` 的 `DirectByteBuffer`，计算 64-bit FNV-1a 哈希；帧未变化时返回 `null`（0 拷贝、0 编码、0 传输）；变化时双线性缩放并用 SIMD JPEG 编码输出 |
+| [extractor.rs](../../rust/dshn-core/src/extractor.rs) | 离线环境高速流式解压 | 直接对 `base.apk` 未压缩 `.bin` 资产切片做 `File` 偏移读取（免二次拷贝），单趟完成 SHA-256 校验、`flate2` 或 `ruzstd` 解压、全祖先路径符号链接越界拦截、`\`/`/` 一致化规范、父目录缓存去重及原生 POSIX `chmod`/`symlink` |
+| [fast_chat.rs](../../rust/dshn-core/src/fast_chat.rs) | 容器冷启窗口极速直连对话 | `ureq` + `rustls` + `ring`（ARMv8 硬件加密指令）直连 DeepSeek API，零拷贝 SSE 行解析实时回调 Kotlin；**仅在初次冷启动 `STARTING` 窗口且尚未附着过 ACP 会话时触发**；容器就绪后优先恢复上次选中的对话，再由会话绑定的 `FastChatHandoff`（上限 16 轮 / 单轮 6,000 字 / 总计 24,000 字，超限时界面明确提示）衔接进首个 DSH ACP prompt，并在历史重载时校验会话标记后经 `SurfaceHistoryFold` 还原为独立消息 |
+| [frame.rs](../../rust/dshn-core/src/frame.rs) | 后台虚拟屏零拷贝帧编码 | JNI 直接读取 `ImageReader` 的 `DirectByteBuffer`，计算 64-bit FNV-1a 哈希；帧未变化时返回 `null`（0 拷贝、0 编码、0 传输）；变化时最近邻缩放并使用标量 Rust JPEG 编码器（`jpeg-encoder 0.6.1`）输出 |
 | [lib.rs](../../rust/dshn-core/src/lib.rs) | JNI 导出桥 | `DshnNativeCore.kt` 统一封装；支持 `System.getProperty("dshn.native.lib.dir")` 显式 `System.load()`，使独立 `app_process` 也能直接加载 `libdshn_core.so` |
 
 > **说明**：`fast-chat` 设为 Cargo 默认 feature，宿主机纯 Rust 单测可使用 `cargo test -p dshn-core --lib --no-default-features`（无需宿主机 C 编译器），Android 交叉编译时通过 NDK r27c `clang` 全量启用 `fast-chat` + `ring`。
@@ -104,7 +104,7 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 
 | 优化项 | 位置 | 效果 |
 |---|---|---|
-| **R8 裁剪与资源收缩** | `app/build.gradle.kts` + `app/proguard-rules.pro` + `profileinstaller:1.4.1` | 新增 `stagingRelease`（默认用 debug keystore 方便本地装机测试）与 `release` 构建类型；DEX 从 13 个 `54.71 MB` 降至 **1 个 `3.02 MB`（-94.5%）**，APK 从 `179.99 MB` 降至 **`120.10 MB`（-60 MB）** |
+| **R8 裁剪与资源收缩** | `app/build.gradle.kts` + `app/proguard-rules.pro` + `profileinstaller:1.4.1` | 新增 `devRelease`（原 `stagingRelease`，使用本机 debug keystore 签名且带 `-dev` 后缀，**不能与正式 `release` 或他机构建互相覆盖安装**）与 `release` 构建类型；DEX 从 13 个 `54.71 MB` 降至 **1 个约 `3.1 MB`（-94%）**，APK 从 `179.99 MB` 降至 **约 `120–126 MB`** |
 | **Node 24 V8 编译缓存** | `ContainerLauncher.kt` | 启用 `NODE_COMPILE_CACHE=/root/.cache/dshn-v8`，内置 DSH Sugar 记录的 `pwritev` 零字节缓存自愈保护（检测到 ≥5 个 0 字节文件自动禁用） |
 | **DSH `profile-resolution` 加速** | `EnvManager.kt` | 幂等应用 MIT 许可的 DSH Sugar 补丁，非 linked 安装场景跳过冗余 `lstat`/`realpathSync` |
 | **按需挂载 MCP Relay** | `RuntimeSupervisor.kt` | `bridgeEnabled == false` 时不挂载设备桥 MCP 进程，减少容器启动和常驻开销 |
@@ -115,14 +115,16 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 
 ## 6. 双机真机实测数据
 
+> **原始实测留档**：最新一轮 `vivo V2618A`（Android 17）的原始命令输出（`am start -W` 3 次冷启动、`dumpsys meminfo`、APK/DEX 拆解清单与实机截图）已完整归档至 [docs/device-tests/2026-11-27-vivo-v2618a-android17/](../device-tests/2026-11-27-vivo-v2618a-android17/)，可供独立核查。
+
 ### 6.1 Android 17 旗舰机：`vivo V2618A`（SM8850，Android 17 / API 37，1440×3200）
 
 | 指标 | 旧版 `v0.3.2`（同机实测） | 新版 `v0.4.0-perf`（`acb7a8b` 实测） | 变化 |
 |---|---|---|---|
-| **冷启动 `MainActivity`** | `471 ms`（首冷）/ `258 ms`（次冷） | **`95 ms` / `89 ms` / `95 ms`** | **进入 100 ms 内（快 ~3×–5×）** |
-| **主进程内存 `TOTAL PSS`** | `126.8 MB`（RSS `300.8 MB`） | **`88.7 MB`**（RSS `237.6 MB`） | **-38.1 MB（-30%）** |
+| **冷启动 `MainActivity`** | `471 ms`（首冷）/ `258 ms`（次冷） | **`95 ms` / `89 ms` / `95 ms`**（最新原始复测见 `docs/device-tests/`） | **进入 ~100 ms 级（快 ~3×–5×）** |
+| **主进程内存 `TOTAL PSS`** | `126.8 MB`（RSS `300.8 MB`） | **`88.7 MB`**（RSS `237.6 MB`；最新复测见 `docs/device-tests/`） | **-38.1 MB（-30%）** |
 | **MCP Relay 进程** | 额外 Node 24 V8（`dshn-mcp-relay.mjs`） | **393 KB 静态 Rust `dshn-mcp-relay`** | 消除额外 V8 进程 |
-| **完整 `DSH 0.2.2-rc.5` ACP 就绪** | `3.50 s` | **`2.99 s`**（且支持 `~0.25 s` 极速直连） | 更快且开屏可聊 |
+| **完整 `DSH 0.2.2-rc.5` ACP 就绪** | `3.50 s` | **`2.99 s`**（初次冷启窗口支持 Rust 极速直连） | 更快且开屏可聊 |
 | **运行日志（`日志与诊断`）** | 含旧版中继/凭据报错 | **仅 4 行，0 报错、0 警告** | `[acp] initialize ok` + `session-bridge.sock healthy` |
 | **真实 Agent 端到端** | — | **8/8 工具绿勾通过**（7× `bash` + 1× `mcp__dshn-device-bridge__device_info`） | 跨容器静态 Rust MCP 正常读回本机参数 |
 
@@ -130,15 +132,15 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 - `OPEN` 建屏：**`37.0 ms`**（`display_id=6`，`rust_encoder=true`，`ui_tree_available=true`，`direct_touch_available=true`）
 - `EMPTY_POLL (wait_frame_ms=0)`：**`3.3 ms`**（无锁饥饿）
 - `LAUNCH com.android.settings`：**`164.4 ms`**（后台打开 `SettingsHomepageActivity`）
-- `OBSERVE #1`（Rust SIMD JPEG + 界面树）：**`39.9 ms`**（`58.1 KB` 清晰暗色设置页 + **42 个 UI 节点**）
+- `OBSERVE #1`（Rust JPEG `jpeg-encoder 0.6.1` + 界面树）：**`39.9 ms`**（`58.1 KB` 清晰暗色设置页 + **42 个 UI 节点**）
 - `OBSERVE #2`（FNV-1a 脏帧跳过）：**`3.7 ms`**（`unchanged=true`，`0 B` 图像回传）
 - `TAP` 直接触控注入：**`40.7 ms`**（`direct: true`）；`CLOSE`：**`22.8 ms`**
 
 ### 6.2 Android 16 实机：`vivo V2352A`（iQOO Z9 Turbo，Android 16 / API 36）
 
-| 指标 | 旧版 Debug | 新版 `v0.4.0-perf`（R8 `stagingRelease`） | 变化 |
+| 指标 | 旧版 Debug | 新版 `v0.4.0-perf`（R8 `devRelease`） | 变化 |
 |---|---|---|---|
-| **APK 体积** | `179.99 MB` | **`120.10 MB`**（去除 `114.83 MB` 离线环境后核心仅 `5.2 MB`） | **-60 MB** |
+| **APK 体积** | `179.99 MB` | **`120.10 MB`**（最新全功能 `devRelease` 见 `docs/device-tests/`） | **-54~60 MB** |
 | **DEX 体积与数量** | `13 DEX` / `54.71 MB` | **`1 DEX` / `3.02 MB`** | **-94.5%** |
 | **冷启动 `MainActivity`** | `522 ms`（中位） | **`237 ms`–`256 ms`** | **>2× 提速** |
 | **主进程内存 `TOTAL PSS`** | — | **`73.4 MB`**（Dalvik Heap `3.2 MB`；`:runtime` `9.5 MB`） | 极低常驻内存 |
@@ -149,9 +151,14 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 
 ## 7. 构建与复现指南
 
-### 7.1 重新编译 Rust 原生库（可选；预编译产物已随仓库检入）
+### 7.1 预编译 Rust 二进制溯源与重编（C6 核对信息）
 
-环境要求：Rust `1.100+`（安装 `aarch64-linux-android` 与 `aarch64-unknown-linux-musl` target）+ Android NDK r27c（`27.2.12479018`）。
+仓库检入的两个预编译库均由以下确切工具链与命令直接从本仓库 `rust/` 源码交叉编译生成：
+
+- **编译器版本**：`rustc 1.100.0 (0ef1bc386 2026-11-09)` / `cargo 1.100.0 (3acc79c0c 2026-11-05)`
+- **Android NDK**：`27.2.12479018`（NDK r27c）
+- **目标架构与页对齐**：`aarch64-linux-android`（`libdshn_core.so`，`-Wl,-z,max-page-size=16384`）与 `aarch64-unknown-linux-musl`（`libdshn_mcp_relay.so`，`+crt-static` + `-z max-page-size=16384`）
+- **复现命令**：
 
 ```powershell
 # Windows 路径若包含中文用户名，务必使用纯 ASCII 路径存放 Rust/NDK/Gradle 临时目录
@@ -160,22 +167,26 @@ $env:CARGO_TARGET_DIR = "C:\gemini\.gradle-tmp\dshn-rust-target"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\rust\build-android.ps1
 ```
 
-产物自动输出至：
-- `app/src/main/jniLibs/arm64-v8a/libdshn_core.so`
-- `app/src/main/jniLibs/arm64-v8a/libdshn_mcp_relay.so`
+**当前检入产物与 SHA-256 校验值**（可直接用 `Get-FileHash -Algorithm SHA256` 或 `sha256sum` 核对）：
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| `app/src/main/jniLibs/arm64-v8a/libdshn_core.so` | `2,269,304` B (`2.16 MB`) | `d902ca622e2a8711faa0e2c5b6dc901ab71653f2be3e613a7481381c0754c446` |
+| `app/src/main/jniLibs/arm64-v8a/libdshn_mcp_relay.so` | `402,248` B (`393 KB`) | `b9f19c8a6dd1aadd3ac2f0dbe3a4bd70eff8dcd7be41002ffc3142d3f68b2ec3` |
 
 ### 7.2 单元测试与 APK 构建
 
 ```bash
-# 1. Rust 宿主单元测试
+# 1. Rust 宿主单元测试与中继编译检查
 cargo test --manifest-path rust/Cargo.toml -p dshn-core --lib --no-default-features
+cargo check --manifest-path rust/Cargo.toml -p dshn-mcp-relay
 
-# 2. Android JVM 单元测试 + R8 stagingRelease 打包
-./gradlew testDebugUnitTest :app:assembleStagingRelease
-# 产物: app/build/outputs/apk/stagingRelease/app-stagingRelease.apk
+# 2. Android JVM 单元测试 + R8 devRelease 打包（本机开发测试签名，不可覆盖正式 release）
+./gradlew testDebugUnitTest :app:assembleDevRelease
+# 产物: app/build/outputs/apk/devRelease/app-devRelease.apk
 
 # 3. 开发期快速迭代（跳过 115 MB 离线环境资产打包，APK 约 5 MB）
-./gradlew :app:assembleStagingRelease -PdshnSkipBundledEnv=true
+./gradlew :app:assembleDevRelease -PdshnSkipBundledEnv=true
 ```
 
 > **Windows 中文用户名构建注意**：`aapt2.exe` 与 NDK `clang.exe` 遇到非 ASCII 临时目录可能异常退出（`0xc0000142`），需传入 ASCII 路径的 `GRADLE_OPTS="-Dfile.encoding=UTF-8 -Djava.io.tmpdir=C:/gemini/.gradle-tmp"` 与 `-Pandroid.aapt2FromMavenOverride=<ASCII路径>/aapt2.exe`。

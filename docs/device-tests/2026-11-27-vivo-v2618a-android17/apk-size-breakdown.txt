@@ -1,0 +1,28 @@
+﻿APK: app-devRelease.apk (DSHN-rust.apk)
+Total APK bytes: 126125662 (120.28 MB)
+
+--- DEX files (count=1, uncompressed total=3422308 bytes / 3.26 MB) ---
+  classes.dex: uncompressed=3422308 compressed=3422308
+
+--- Native libraries (count=11, total=4590184 bytes / 4.38 MB) ---
+  lib/arm64-v8a/libandroidx.graphics.path.so: uncompressed=10096 compressed=4386
+  lib/arm64-v8a/libbxroot.so: uncompressed=715176 compressed=320700
+  lib/arm64-v8a/libbxroot-bridge.so: uncompressed=19608 compressed=2359
+  lib/arm64-v8a/libbxroot-enter.so: uncompressed=37760 compressed=16483
+  lib/arm64-v8a/libbxroot-host.so: uncompressed=8240 compressed=4118
+  lib/arm64-v8a/libbxroot-linker.so: uncompressed=18928 compressed=1596
+  lib/arm64-v8a/libbxroot-runtime.so: uncompressed=397536 compressed=172897
+  lib/arm64-v8a/libbxroot-stub-loader.so: uncompressed=19848 compressed=2891
+  lib/arm64-v8a/libbxroot-ulx.so: uncompressed=691440 compressed=299576
+  lib/arm64-v8a/libdshn_core.so: uncompressed=2269304 compressed=1172319
+  lib/arm64-v8a/libdshn_mcp_relay.so: uncompressed=402248 compressed=214549
+
+--- Bundled offline env assets (count=5, total=120403040 bytes / 114.83 MB) ---
+  assets/env/bundle-manifest.json: uncompressed=2321 compressed=681
+  assets/env/ca-certificates.crt: uncompressed=179722 compressed=105217
+  assets/env/dsh-0.2.2-rc.5-linux-arm64.tgz.bin: uncompressed=32233018 compressed=32233018
+  assets/env/node-v24.22.3-linux-arm64.tgz.bin: uncompressed=58051304 compressed=58051304
+  assets/env/ubuntu-base-24.04.5-base-arm64.tgz.bin: uncompressed=29936675 compressed=29936675
+
+App size excluding bundled offline env assets: 5722622 bytes (5.46 MB)
+

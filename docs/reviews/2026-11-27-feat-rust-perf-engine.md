@@ -89,26 +89,28 @@
 完成一项勾一项；每项改完都要编译通过、单元测试全部通过，并按 AGENTS.md 署名提交。
 
 **必须改（合并进 `main` 前）**
-- [ ] **A1 快速对话只在冷启动时接管**：增加"本次启动后是否已连上过对话"的标志，只有在从未连上过时才走快速对话；切换、新建、关闭对话，重启或停止运行环境，以及安装内置环境期间，都恢复原来的提示和拦截。补一个单元测试覆盖"正在切换对话时发送 → 不走快速对话"。
-- [ ] **A2 启动后恢复上次的对话**：用过快速对话后，运行环境起来时先尝试恢复上次选中的对话，失败才新建，再把快速对话的内容接到恢复后的对话上。
-- [ ] **A3 "无损"要么做到要么改口**：发生截断或丢弃轮次时在界面上提示；或者把 CHANGELOG、README、PROJECT.md、架构文档、设计稿里的"无损 / lossless"改成如实的说法。
-- [ ] **A4 虚拟屏操作写审计**：`device_virtual_display_action` 的 launch、tap、swipe、input、key 成功后各记一条 `allowed_once`，与 `device_tap` 等工具一致；补一个测试或在测试记录里说明验证方法。
-- [ ] **A5 安装插件前确认**：按名称安装和本地导入都先弹确认框，显示解析后的包名和来源，并提示"会在容器内以完整权限执行安装脚本"。
+- [x] **A1 快速对话只在冷启动时接管**：已在 `RuntimeSessionCoordinator` 增加 `hasEverAttachedAcpSession` 与 `sessionTransitionInProgress` 标志及纯函数策略 `shouldUseFastChatFallback(...)`，仅在初次冷启动 `STARTING` 窗口且未附着过 ACP 会话、非切换/新建/关闭/重启/安装内置环境/斜杠命令时走快速对话；已新增 `FastChatPolicyTest` 覆盖切换对话、重启、安装中、已停止/出错与斜杠命令。
+- [x] **A2 启动后恢复上次的对话**：已修改 `startRuntimeAndAttach()` 与 `resumeSessionInternal(..., preserveVisibleMessages)`，用过快速对话后仍优先恢复上次选中的对话（保留冷启快速对话气泡追加于恢复历史之后，并经 `FastChatHandoff` 衔接），仅在恢复失败或只读/损坏时才回退新建对话。
+- [x] **A3 "无损"要么做到要么改口**：已双管齐下——`FastChatHandoff.selectTurnsWithMetadata` 返回精确的 `truncated`/`droppedTurns`/`clippedTurns` 并在发生截断或省略轮次时通过横幅与系统提示通知用户，同时已将 CHANGELOG、README、README.zh、PROJECT.md、架构文档与设计稿中的「无损 / lossless」全部改为如实的「有界上下文衔接（上限 16 轮 / 24,000 字，超限提示）」。
+- [x] **A4 虚拟屏操作写审计**：已在 `DeviceBridgeMcpServer` 提取 `executeAuditedVirtualAction`，为 `device_virtual_display_action` 的 `launch`、`tap`、`swipe`、`input`、`key` 五个分支及 `device_virtual_display_open` 补齐 `AuditLogger` 审计记录（`allowed_once` + `ok=true/false`），并新增 `DeviceBridgeVirtualDisplayHardeningTest` 覆盖。
+- [x] **A5 安装插件前确认**：已在 `PluginsScreen` 为全部 3 条安装路径（输入框 npm/GitHub/路径、官方按需包「安装」、SAF 本地导入）统一增加 `ConfirmDialog`，展示 `PluginInstallPreview.parseSpec` 解析的包名与来源，并明确提示「会在容器内以完整权限执行安装脚本」；已新增 `PluginInstallPreviewTest` 并在 `vivo V2618A` 实机验证弹窗拦截。
 
 **应该改**
-- [ ] **B1** 虚拟屏 observe、截图、读屏加最小调用间隔（建议 200–300 ms）。
-- [ ] **B2** Rust 和 Kotlin 两个解压器都检查整条父路径，任何一级是符号链接就拒绝写入；Rust 版同时把 `\` 当分隔符处理，与 Kotlin 一致。
-- [ ] **B3** `stagingRelease` 改名为开发版，或换成固定的测试签名，并在 README 和 PROJECT.md 写明不能和正式版互相覆盖安装。
-- [ ] **B4** 切换或关闭对话时作废进行中的"上下文查看"请求。
-- [ ] **B5** 本地插件导入后清理 `/root/.dsh/local-plugins/` 的暂存文件，或加总容量上限和清理入口。
-- [ ] **B6** Root 方式启动虚拟屏代理时，加上与 ADB 方式相同的单引号检查。
-- [ ] **B7** 修好备用画面去重的打包方式（大于 64KB 时失效）。
-- [ ] **B8** 给"快速对话衔接"信封加上与会话绑定的标记，防止格式相同的普通消息被当成历史。
+- [x] **B1** 已在 `DeviceBridgeMcpServer` 新增按 `displayId` 隔离的 `VirtualObserveRateLimiter`（最小间隔 `250 ms`），覆盖虚拟屏 `observe`、`device_screenshot`（限频时优先返回缓存帧）与 `device_screen_tree`（限频返回 `[RATE_LIMITED]` 并记审计）；已加入 `DeviceBridgeVirtualDisplayHardeningTest`。
+- [x] **B2** 已在 `rust/dshn-core/src/extractor.rs` 与 `TarGzExtractor.kt` 均改为从 `destDir` 逐级检查整条祖先路径，任一级为符号链接即拒绝写入；Rust 版 `normalize_relative_path` 已统一把 `\` 当分隔符处理；已核验内置 3 个 `.tgz.bin` 均无跨符号链接写入，并新增 Rust + Kotlin 单元测试（含跨平台确定性祖先符号链接校验）。
+- [x] **B3** 已在 `app/build.gradle.kts` 将 `stagingRelease` 更名为 `devRelease`（加 `versionNameSuffix = "-dev"` 与签名警示注释），同步更新 `.github/workflows/ci.yml`，并在 `README.md`、`README.zh.md`、`PROJECT.md` 与架构文档中明确写明其使用本机 debug keystore，不能与正式 `release` 版或他机构建互相覆盖安装。
+- [x] **B4** 已在 `RuntimeSessionCoordinator` 新增 `invalidateContextInspect()`（递增 `contextInspectGen` 并清理加载/快照态），在切换、新建、关闭、归档/删除对话时调用，并在 `inspectActiveContext()` 写回前二次校验 `gen` 与 `sid == _activeSessionId.value`。
+- [x] **B5** 已在 `LocalPluginImporter` 增加 `256 MB` 总暂存配额（按 `lastModified` 淘汰最旧条目）、失败安装自动清理暂存文件（`deleteStagedArtifact`），并在 `PluginsScreen` 与 `SettingsViewModel` 提供当前暂存占用显示与一键「清理本地插件暂存」确认入口；已新增 `LocalPluginImporterTest` 覆盖配额与清理。
+- [x] **B6** 已在 `VirtualDisplayController` 抽取共用校验 `validateAgentPaths` / `buildAgentShellCommand`（拦截单引号与常见 shell 元字符及非绝对路径），Root 与 Wireless ADB 两条路径统一调用；已加入 `DeviceBridgeVirtualDisplayHardeningTest`。
+- [x] **B7** 已在 `VirtualDisplayAgent.java` 将备用帧去重改为独立的 `lastFallbackUptimeMs` + 64-bit FNV-1a `computeFallbackFrameHash(uptimeMs, jpegLength)`，彻底消除 JPEG 大于 64 KB 时的位冲突；已加入 `DeviceBridgeVirtualDisplayHardeningTest`（覆盖 180 KB 帧）。
+- [x] **B8** 已在 `FastChatHandoff` 引入会话绑定头 `[DSHN_FAST_CHAT_HANDOFF_V1 session=<sid> tag=<sha256_16hex>]`，`unpack(raw, expectedSessionId)` 与 `SurfaceHistoryFold.foldEvents(events, sessionId)` 均强制校验会话 ID 与 SHA-256 摘要，拒绝未签名、跨会话与篡改信封；已更新 `FastChatHandoffTest`。
 
 **文档**
-- [ ] **C1** 删掉"SIMD JPEG"，或换成真正的 SIMD 实现。
-- [ ] **C2** THIRD_PARTY_NOTICES.md 的 JPEG 依赖改为 `jpeg-encoder 0.6` 及其实际许可证。
-- [ ] **C3** 设计稿 §7.5 的"11 个固定工具"改为 13 个。
-- [ ] **C4** 更新 `rust/dshn-mcp-relay/src/main.rs` 顶部注释，说明实际是先连宿主机路径。
-- [ ] **C5** 把 vivo 实测的原始记录（命令、日志或截图）放进 `docs/device-tests/`，让文档里的性能数字有据可查。
-- [ ] **C6** 说明两个预编译库是用什么命令、哪个 Rust 版本编译的，并记录它们的 SHA-256，方便以后重新编译核对。
+- [x] **C1** 已全面删除 `README`、`README.zh`、`PROJECT.md`、`CHANGELOG.md`、架构文档与设计稿中的「SIMD JPEG」说法，统一改述为标量 Rust JPEG（`jpeg-encoder 0.6.1`）。
+- [x] **C2** 已将 `THIRD_PARTY_NOTICES.md` 第 4 节改为按 `cargo metadata` 核对后的实际依赖 `jpeg-encoder (0.6.1): (MIT OR Apache-2.0) AND IJG` 等准确清单。
+- [x] **C3** 已将设计稿 `DSHN原生安卓应用设计_20261109.md` §7.5 的「11 个固定工具」修正为「13 个固定工具（含后台虚拟屏 2 个工具）」。
+- [x] **C4** 已同步 `rust/dshn-mcp-relay/src/main.rs` 顶部注释，准确说明优先连接宿主机路径 `DSHN_DEVICE_MCP_HOST_SOCK`，再回退 `DSHN_DEVICE_MCP_SOCK`。
+- [x] **C5** 已将 `vivo V2618A`（Android 17 / API 37）原始命令输出（`device-info.txt`、`apk-size-breakdown.txt`、`cold-start-am-start.txt`、`meminfo.txt`、`virtual-display-bench.txt` 与汇总 `README.md`）归档至 `docs/device-tests/2026-11-27-vivo-v2618a-android17/`。
+- [x] **C6** 已用本机 `rustc 1.100.0 (0ef1bc386 2026-11-09)` + Android NDK `27.2.12479018` 重新编译生成两个 16KB 对齐 `.so`，并在 `docs/architecture/rust-perf-and-virtual-display.md` §7.1 与设备测试说明中记录完整构建命令、工具链版本与新 SHA-256：
+  - `libdshn_core.so`：`d902ca622e2a8711faa0e2c5b6dc901ab71653f2be3e613a7481381c0754c446`
+  - `libdshn_mcp_relay.so`：`b9f19c8a6dd1aadd3ac2f0dbe3a4bd70eff8dcd7be41002ffc3142d3f68b2ec3`

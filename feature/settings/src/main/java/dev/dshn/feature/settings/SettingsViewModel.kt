@@ -26,7 +26,9 @@ import dev.dshn.app.security.AuditLogger
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.app.security.RootPolicyMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(
@@ -51,6 +53,9 @@ class SettingsViewModel(
     val pluginsBusyName: StateFlow<String?> = runtimeSessionCoordinator.pluginsBusyName
     val pluginsError: StateFlow<String?> = runtimeSessionCoordinator.pluginsError
     val pluginsRestartRequired: StateFlow<Boolean> = runtimeSessionCoordinator.pluginsRestartRequired
+
+    private val _localPluginStagingBytes = MutableStateFlow(0L)
+    val localPluginStagingBytes: StateFlow<Long> = _localPluginStagingBytes.asStateFlow()
 
     fun onSettingsHomeEntered() {
         environmentCoordinator.refreshManifestOnly()
@@ -145,6 +150,25 @@ class SettingsViewModel(
 
     fun refreshPlugins() {
         runtimeSessionCoordinator.refreshPlugins()
+        refreshLocalPluginStagingBytes()
+    }
+
+    fun refreshLocalPluginStagingBytes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+        }
+    }
+
+    fun clearLocalPluginStaging() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (count, freed) = LocalPluginImporter.clearStagingDir(environmentCoordinator.rootfsDir)
+            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+            val mb = String.format(java.util.Locale.US, "%.1f", freed / (1024.0 * 1024.0))
+            statusBannerBus.showLocalized(
+                if (count > 0) "已清理 $count 项本地插件暂存（释放 $mb MB）" else "本地插件暂存目录为空",
+                if (count > 0) "Cleared $count staged local plugin item(s) ($mb MB freed)" else "Local plugin staging folder is empty"
+            )
+        }
     }
 
     fun setPluginEnabled(name: String, enabled: Boolean) {
@@ -173,9 +197,19 @@ class SettingsViewModel(
                 rootfs = environmentCoordinator.rootfsDir,
                 uri = uri
             )
+            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
             staged.fold(
                 onSuccess = { item ->
-                    runtimeSessionCoordinator.installPlugin(item.containerPath)
+                    runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            if (!ok) {
+                                // Failed installs leave no pnpm reference; remove staged files immediately.
+                                LocalPluginImporter.deleteStagedArtifact(item)
+                            }
+                            _localPluginStagingBytes.value =
+                                LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                        }
+                    }
                 },
                 onFailure = { err ->
                     statusBannerBus.showLocalized(

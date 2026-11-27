@@ -156,7 +156,7 @@ where
     // Process deferred hardlinks (emulated as copies because Android SELinux blocks link(2)).
     for hl in deferred_hardlinks {
         if hl.source_path.exists() {
-            copy_hardlink_target(&hl.source_path, &hl.target_path, hl.mode, &mut ensured_dirs, &mut copy_buf)?;
+            copy_hardlink_target(dest_dir, &hl.source_path, &hl.target_path, hl.mode, &mut ensured_dirs, &mut copy_buf)?;
             entries += 1;
             hardlinks += 1;
         }
@@ -221,17 +221,22 @@ fn extract_tar_stream<R: Read, F: FnMut(u64, u32)>(
 
         match entry_type {
             EntryType::Directory => {
-                if target_path != dest_dir && !is_symlink(&target_path) {
-                    fs::create_dir_all(&target_path)?;
-                    let dir_mode = (if raw_mode > 0 { raw_mode } else { 0o755 }) | 0o700;
-                    set_posix_mode(&target_path, dir_mode);
-                    ensured_dirs.insert(target_path);
+                if target_path != dest_dir {
+                    if let Some(parent) = target_path.parent() {
+                        ensure_writable_parent(dest_dir, parent, ensured_dirs)?;
+                    }
+                    if !is_symlink(&target_path) {
+                        fs::create_dir_all(&target_path)?;
+                        let dir_mode = (if raw_mode > 0 { raw_mode } else { 0o755 }) | 0o700;
+                        set_posix_mode(&target_path, dir_mode);
+                        ensured_dirs.insert(target_path);
+                    }
                 }
                 *entries += 1;
             }
             EntryType::Regular | EntryType::Continuous => {
                 if let Some(parent) = target_path.parent() {
-                    ensure_writable_parent(parent, ensured_dirs)?;
+                    ensure_writable_parent(dest_dir, parent, ensured_dirs)?;
                 }
                 delete_quietly_no_follow(&target_path)?;
                 {
@@ -252,7 +257,7 @@ fn extract_tar_stream<R: Read, F: FnMut(u64, u32)>(
                 if target_path != dest_dir {
                     if let Some(link_name) = entry.link_name()? {
                         if let Some(parent) = target_path.parent() {
-                            ensure_writable_parent(parent, ensured_dirs)?;
+                            ensure_writable_parent(dest_dir, parent, ensured_dirs)?;
                         }
                         delete_quietly_no_follow(&target_path)?;
                         create_symlink(&link_name, &target_path)?;
@@ -269,7 +274,7 @@ fn extract_tar_stream<R: Read, F: FnMut(u64, u32)>(
                                 let src_path = dest_dir.join(&link_rel);
                                 let file_mode = (if raw_mode > 0 { raw_mode } else { 0o644 }) | 0o600;
                                 if src_path.exists() && !is_symlink(&src_path) {
-                                    copy_hardlink_target(&src_path, &target_path, file_mode, ensured_dirs, copy_buf)?;
+                                    copy_hardlink_target(dest_dir, &src_path, &target_path, file_mode, ensured_dirs, copy_buf)?;
                                     *entries += 1;
                                     *hardlinks += 1;
                                 } else {
@@ -315,6 +320,7 @@ fn copy_reader<R: Read, W: Write>(reader: &mut R, writer: &mut W, buf: &mut [u8]
 }
 
 fn copy_hardlink_target(
+    dest_dir: &Path,
     src: &Path,
     dst: &Path,
     mode: u32,
@@ -322,7 +328,7 @@ fn copy_hardlink_target(
     buf: &mut [u8],
 ) -> io::Result<()> {
     if let Some(parent) = dst.parent() {
-        ensure_writable_parent(parent, ensured_dirs)?;
+        ensure_writable_parent(dest_dir, parent, ensured_dirs)?;
     }
     delete_quietly_no_follow(dst)?;
     let mut input = File::open(src)?;
@@ -332,16 +338,72 @@ fn copy_hardlink_target(
     Ok(())
 }
 
-fn ensure_writable_parent(dir: &Path, ensured_dirs: &mut HashSet<PathBuf>) -> io::Result<()> {
+/// Walks every ancestor directory from `dest_dir` down to `dir` and rejects any symlink component
+/// so archives cannot escape `dest_dir` by planting a symlinked ancestor directory first.
+fn ensure_writable_parent(
+    dest_dir: &Path,
+    dir: &Path,
+    ensured_dirs: &mut HashSet<PathBuf>,
+) -> io::Result<()> {
+    ensure_writable_parent_with(dest_dir, dir, ensured_dirs, is_symlink)
+}
+
+fn ensure_writable_parent_with<F: Fn(&Path) -> bool>(
+    dest_dir: &Path,
+    dir: &Path,
+    ensured_dirs: &mut HashSet<PathBuf>,
+    symlink_check: F,
+) -> io::Result<()> {
+    if dir == dest_dir {
+        return Ok(());
+    }
     if ensured_dirs.contains(dir) {
         return Ok(());
     }
-    if !dir.exists() {
-        fs::create_dir_all(dir)?;
-    }
-    if !is_symlink(dir) && dir.is_dir() {
-        set_posix_mode(dir, 0o755);
-        ensured_dirs.insert(dir.to_path_buf());
+    let rel = dir.strip_prefix(dest_dir).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Tar parent path escapes destination directory: {}", dir.display()),
+        )
+    })?;
+    let mut cursor = dest_dir.to_path_buf();
+    for comp in rel.components() {
+        let seg = match comp {
+            Component::Normal(s) => s,
+            Component::CurDir => continue,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Invalid parent component in tar path: {}", dir.display()),
+                ));
+            }
+        };
+        cursor.push(seg);
+        if symlink_check(&cursor) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("Refusing to write through symlink ancestor: {}", cursor.display()),
+            ));
+        }
+        if ensured_dirs.contains(&cursor) {
+            continue;
+        }
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) => {
+                if !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("Non-directory ancestor blocks tar extraction: {}", cursor.display()),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&cursor)?;
+            }
+            Err(e) => return Err(e),
+        }
+        set_posix_mode(&cursor, 0o755);
+        ensured_dirs.insert(cursor.clone());
     }
     Ok(())
 }
@@ -374,30 +436,20 @@ fn normalize_relative_path(raw: &Path, strip_components: usize) -> io::Result<Op
             "Invalid NUL byte in tar entry path",
         ));
     }
+    // Treat both `/` and `\` as path separators for exact parity with Kotlin TarGzExtractor.
+    let cleaned = raw_str.replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
-    for comp in raw.components() {
-        match comp {
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-            Component::ParentDir => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Path traversal blocked in tar entry: {raw_str}"),
-                ));
-            }
-            Component::Normal(os) => {
-                let s = os.to_string_lossy();
-                if s == ".." {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("Path traversal blocked in tar entry: {raw_str}"),
-                    ));
-                }
-                if !s.is_empty() && s != "." {
-                    // Use the raw slice from Component::Normal safely via PathBuf accumulation below.
-                    parts.push(os.to_str().unwrap_or(""));
-                }
-            }
+    for seg in cleaned.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
         }
+        if seg == ".." {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Path traversal blocked in tar entry: {raw_str}"),
+            ));
+        }
+        parts.push(seg);
     }
     if parts.len() < strip_components {
         return Ok(None);
@@ -448,9 +500,58 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_and_rejects_backslash_traversal() {
+        let err = normalize_relative_path(Path::new(r"a\..\etc\passwd"), 0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let p = normalize_relative_path(Path::new(r"top\sub\file.txt"), 1).unwrap().unwrap();
+        assert_eq!(p, PathBuf::from("sub/file.txt"));
+    }
+
+    #[test]
     fn strips_components_cleanly() {
         let p = normalize_relative_path(Path::new("node-v24/bin/node"), 1).unwrap().unwrap();
         assert_eq!(p, PathBuf::from("bin/node"));
         assert!(normalize_relative_path(Path::new("node-v24"), 1).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_writing_through_symlink_ancestor() {
+        let base = std::env::temp_dir().join(format!(
+            "dshn-extractor-symtest-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let dest = base.join("dest");
+        let outside = base.join("outside");
+        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        // Deterministic ancestor-walk test (runs on every OS including Windows without symlink privilege)
+        let simulated_link = dest.join("escape");
+        let nested_parent = simulated_link.join("sub").join("deep");
+        let mut ensured = HashSet::new();
+        ensured.insert(dest.clone());
+        let err = ensure_writable_parent_with(&dest, &nested_parent, &mut ensured, |p| p == simulated_link)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!nested_parent.exists());
+
+        // Real filesystem symlink test when supported by OS privilege
+        let link_path = dest.join("real_escape");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &link_path).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&outside, &link_path).is_ok();
+
+        if linked {
+            let mut ensured_real = HashSet::new();
+            ensured_real.insert(dest.clone());
+            let real_nested = link_path.join("sub");
+            let real_err = ensure_writable_parent(&dest, &real_nested, &mut ensured_real).unwrap_err();
+            assert_eq!(real_err.kind(), io::ErrorKind::PermissionDenied);
+            assert!(!outside.join("sub").exists());
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 }

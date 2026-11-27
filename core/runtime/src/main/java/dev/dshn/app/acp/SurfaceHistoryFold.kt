@@ -37,7 +37,7 @@ data class HistoryTurn(
  * paired tool calls/results and unknown tool outcomes (`TOOL_OUTCOME_UNKNOWN`).
  */
 object SurfaceHistoryFold {
-    fun foldEvents(events: JsonArray): List<HistoryTurn> {
+    fun foldEvents(events: JsonArray, sessionId: String? = null): List<HistoryTurn> {
         val turns = mutableListOf<HistoryTurn>()
         val toolIndex = mutableMapOf<String, Pair<Int, Int>>() // toolCallId -> (turnIdx, toolIdx)
         val seenIds = HashSet<String>()
@@ -70,7 +70,7 @@ object SurfaceHistoryFold {
                     }
                     val contentText = extractContentText(data["content"])
                     if (contentText.isNotEmpty()) {
-                        val handoff = FastChatHandoff.unpack(contentText)
+                        val handoff = FastChatHandoff.unpack(contentText, expectedSessionId = sessionId)
                         if (handoff != null) {
                             handoff.priorTurns.forEachIndexed { idx, prior ->
                                 turns += HistoryTurn(

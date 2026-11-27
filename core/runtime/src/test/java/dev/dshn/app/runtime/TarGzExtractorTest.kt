@@ -116,8 +116,66 @@ class TarGzExtractorTest {
             } catch (e: IOException) {
                 assertTrue(e.message.orEmpty().contains("SHA-256 mismatch"))
             }
+
+            // Backslash traversal must also be rejected identically to Rust extractor
+            val backslashTar = buildTarGz {
+                addFile("a\\..\\..\\escape.txt", "nope".toByteArray(), 0x1A4)
+            }
+            try {
+                TarGzExtractor.extract(ByteArrayInputStream(backslashTar), outDir)
+                fail("Expected backslash traversal to throw IOException")
+            } catch (e: IOException) {
+                assertTrue(e.message.orEmpty().contains("traversal"))
+            }
         } finally {
             outDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsWritingThroughSymlinkAncestor() {
+        val baseDir = Files.createTempDirectory("dshn-tar-sym-anc").toFile()
+        val destDir = File(baseDir, "dest").apply { mkdirs() }
+        val outsideDir = File(baseDir, "outside").apply { mkdirs() }
+        try {
+            // Deterministic ancestor-walk check (runs on both Windows and Linux regardless of OS symlink privilege)
+            val simulatedLink = File(destDir, "escape").toPath().toAbsolutePath().normalize()
+            val nestedParent = File(destDir, "escape/sub/deep")
+            try {
+                TarGzExtractor.ensureWritableParent(
+                    destDir = destDir,
+                    dir = nestedParent,
+                    posixOps = RecordingPosixOps(),
+                    ensuredDirs = hashSetOf(destDir.toPath().toAbsolutePath().normalize().toString()),
+                    symlinkCheck = { p -> p == simulatedLink }
+                )
+                fail("Expected symlink ancestor walk to throw IOException")
+            } catch (e: IOException) {
+                assertTrue(e.message.orEmpty().contains("symlink ancestor"))
+            }
+            assertFalse(nestedParent.exists())
+
+            // End-to-end OS symlink test when the host OS grants symlink creation privilege (Linux CI / Android)
+            val linkFile = File(destDir, "escape")
+            val symlinkCreated = runCatching {
+                Files.createSymbolicLink(linkFile.toPath(), outsideDir.toPath())
+                true
+            }.getOrDefault(false)
+
+            if (symlinkCreated) {
+                val evilTar = buildTarGz {
+                    addFile("escape/sub/pwn.txt", "escaped".toByteArray(), 0x1A4)
+                }
+                try {
+                    TarGzExtractor.extract(ByteArrayInputStream(evilTar), destDir)
+                    fail("Expected symlink ancestor escape to throw IOException")
+                } catch (e: IOException) {
+                    assertTrue(e.message.orEmpty().contains("symlink ancestor"))
+                }
+                assertFalse(File(outsideDir, "sub/pwn.txt").exists())
+            }
+        } finally {
+            baseDir.deleteRecursively()
         }
     }
 

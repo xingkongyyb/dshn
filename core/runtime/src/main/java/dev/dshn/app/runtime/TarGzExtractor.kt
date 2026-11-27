@@ -188,6 +188,7 @@ object TarGzExtractor {
                             skipFully(tarIn, entrySize)
                             skipPadding(tarIn, entrySize)
                             if (targetFile != destDir) {
+                                ensureWritableParent(destDir, targetFile.parentFile, posixOps, ensuredDirs)
                                 if (Files.isSymbolicLink(targetFile.toPath())) {
                                     // Keep existing merged-usr symlink (e.g. bin -> usr/bin) if archive has both
                                 } else {
@@ -200,7 +201,7 @@ object TarGzExtractor {
                             entries++
                         }
                         '0', '\u0000' -> {
-                            ensureWritableParent(targetFile.parentFile, posixOps, ensuredDirs)
+                            ensureWritableParent(destDir, targetFile.parentFile, posixOps, ensuredDirs)
                             deleteQuietlyNoFollow(targetFile)
                             FileOutputStream(targetFile).use { out ->
                                 copyExact(tarIn, out, entrySize, ioBuf)
@@ -215,7 +216,7 @@ object TarGzExtractor {
                             skipFully(tarIn, entrySize)
                             skipPadding(tarIn, entrySize)
                             if (targetFile != destDir) {
-                                ensureWritableParent(targetFile.parentFile, posixOps, ensuredDirs)
+                                ensureWritableParent(destDir, targetFile.parentFile, posixOps, ensuredDirs)
                                 posixOps.symlink(entryLinkName, targetFile)
                                 entries++
                                 symlinks++
@@ -229,7 +230,7 @@ object TarGzExtractor {
                                 val srcFile = File(destDir, linkRel)
                                 val fileMode = (if (headerMode > 0) headerMode else 0x1A4) or 0x180
                                 if (srcFile.exists() && !Files.isSymbolicLink(srcFile.toPath())) {
-                                    copyHardlinkTarget(srcFile, targetFile, fileMode, posixOps, ioBuf, ensuredDirs)
+                                    copyHardlinkTarget(destDir, srcFile, targetFile, fileMode, posixOps, ioBuf, ensuredDirs)
                                     entries++
                                     hardlinks++
                                 } else {
@@ -262,7 +263,7 @@ object TarGzExtractor {
 
         for (hl in deferredHardlinks) {
             if (hl.sourcePath.exists()) {
-                copyHardlinkTarget(hl.sourcePath, hl.targetPath, hl.mode, posixOps, ioBuf, ensuredDirs)
+                copyHardlinkTarget(destDir, hl.sourcePath, hl.targetPath, hl.mode, posixOps, ioBuf, ensuredDirs)
                 entries++
                 hardlinks++
             }
@@ -285,6 +286,7 @@ object TarGzExtractor {
     }
 
     private fun copyHardlinkTarget(
+        destDir: File,
         src: File,
         dst: File,
         mode: Int,
@@ -292,7 +294,7 @@ object TarGzExtractor {
         buf: ByteArray,
         ensuredDirs: HashSet<String>
     ) {
-        ensureWritableParent(dst.parentFile, posixOps, ensuredDirs)
+        ensureWritableParent(destDir, dst.parentFile, posixOps, ensuredDirs)
         deleteQuietlyNoFollow(dst)
         src.inputStream().use { input ->
             FileOutputStream(dst).use { out ->
@@ -306,18 +308,48 @@ object TarGzExtractor {
         posixOps.chmod(dst, mode)
     }
 
-    private fun ensureWritableParent(dir: File?, posixOps: PosixFsOps, ensuredDirs: HashSet<String>) {
+    /**
+     * Walks every ancestor directory from [destDir] down to [dir] and rejects any symlink component
+     * so archives cannot escape [destDir] by planting a symlinked ancestor directory first.
+     */
+    internal fun ensureWritableParent(
+        destDir: File,
+        dir: File?,
+        posixOps: PosixFsOps,
+        ensuredDirs: HashSet<String>,
+        symlinkCheck: (java.nio.file.Path) -> Boolean = { Files.isSymbolicLink(it) }
+    ) {
         if (dir == null) return
-        val key = dir.absolutePath
-        if (ensuredDirs.contains(key)) return
-        if (!dir.exists()) {
-            dir.mkdirs()
+        val destPath = destDir.toPath().toAbsolutePath().normalize()
+        val targetPath = dir.toPath().toAbsolutePath().normalize()
+        if (targetPath == destPath) return
+        if (!targetPath.startsWith(destPath)) {
+            throw IOException("Tar parent path escapes destination directory: $targetPath")
         }
-        if (!Files.isSymbolicLink(dir.toPath()) && dir.isDirectory) {
-            if (!dir.canWrite() || !dir.canExecute()) {
-                posixOps.chmod(dir, 0x1ED) // 0755
+        val key = targetPath.toString()
+        if (ensuredDirs.contains(key)) return
+
+        val rel = destPath.relativize(targetPath)
+        var cursor = destPath
+        for (segment in rel) {
+            cursor = cursor.resolve(segment)
+            if (symlinkCheck(cursor)) {
+                throw IOException("Refusing to write through symlink ancestor: $cursor")
             }
-            ensuredDirs.add(key)
+            val cursorKey = cursor.toString()
+            if (ensuredDirs.contains(cursorKey)) continue
+            val cursorFile = cursor.toFile()
+            if (!Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                if (!cursorFile.mkdir() && !cursorFile.isDirectory) {
+                    throw IOException("Failed to create directory: $cursor")
+                }
+            } else if (!Files.isDirectory(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Non-directory ancestor blocks tar extraction: $cursor")
+            }
+            if (!cursorFile.canWrite() || !cursorFile.canExecute()) {
+                posixOps.chmod(cursorFile, 0x1ED) // 0755
+            }
+            ensuredDirs.add(cursorKey)
         }
     }
 

@@ -45,7 +45,7 @@ jobs:
           awk 'BEGIN{for(i=0;i<50;i++)print "y"}' | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Run JVM unit tests, debug APK & R8 stagingRelease verification
+      - name: Run JVM unit tests, debug APK & R8 devRelease verification
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest :app:assembleDebug :app:assembleStagingRelease -PdshnSkipBundledEnv=true
+          ./gradlew --no-daemon testDebugUnitTest :app:assembleDebug :app:assembleDevRelease -PdshnSkipBundledEnv=true

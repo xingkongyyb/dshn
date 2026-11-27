@@ -1,0 +1,25 @@
+﻿=== Cold Start Run #1 ===
+Starting: Intent { cmp=dev.dshn.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.dshn.app/.MainActivity
+TotalTime: 140
+WaitTime: 141
+Complete
+=== Cold Start Run #2 ===
+Starting: Intent { cmp=dev.dshn.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.dshn.app/.MainActivity
+TotalTime: 115
+WaitTime: 116
+Complete
+=== Cold Start Run #3 ===
+Starting: Intent { cmp=dev.dshn.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.dshn.app/.MainActivity
+TotalTime: 98
+WaitTime: 100
+Complete
+

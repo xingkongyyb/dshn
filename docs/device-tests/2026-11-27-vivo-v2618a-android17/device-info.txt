@@ -1,0 +1,9 @@
+﻿Timestamp: 2026-11-28 00:12:10 +08:00
+Model: V2618A
+Manufacturer: vivo
+Android Release: 17
+SDK Int: 37
+SoC Hardware: qcom / SM8850
+Kernel: Linux localhost 6.12.58-android16-6-gdd6fd5c98918-abogki543627742-4k #1 SMP PREEMPT Wed Aug  5 14:45:35 UTC 2026 aarch64 Toybox
+Display: Physical size: 1440x3200
+Installed Package: versionCode=6 minSdk=30 targetSdk=36 versionName=0.4.0-perf-dev

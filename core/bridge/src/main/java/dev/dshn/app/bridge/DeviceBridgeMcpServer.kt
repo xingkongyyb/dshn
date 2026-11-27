@@ -44,6 +44,37 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+
+internal class VirtualObserveRateLimiter(
+    val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
+    private val lastObserveMs = ConcurrentHashMap<Int, Long>()
+
+    /**
+     * Returns `0L` if allowed (and records the current timestamp), or the remaining wait time in ms
+     * if the previous call on [displayId] was within [minIntervalMs].
+     */
+    @Synchronized
+    fun acquireOrRemainingMs(displayId: Int): Long {
+        val now = nowMs()
+        val prev = lastObserveMs[displayId]
+        if (prev != null) {
+            val elapsed = now - prev
+            if (elapsed in 0 until minIntervalMs) {
+                return minIntervalMs - elapsed
+            }
+        }
+        lastObserveMs[displayId] = now
+        return 0L
+    }
+
+    companion object {
+        const val DEFAULT_MIN_INTERVAL_MS = 250L
+    }
+}
 
 /**
  * App-process MCP server listening on a filesystem UDS inside `filesDir/bridge/device-mcp.sock`.
@@ -74,6 +105,7 @@ class DeviceBridgeMcpServer(
     private var acceptJob: Job? = null
     private var serverSocket: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
+    private val virtualObserveRateLimiter = VirtualObserveRateLimiter()
 
     fun start() {
         if (acceptJob?.isActive == true) return
@@ -218,6 +250,14 @@ class DeviceBridgeMcpServer(
                 if (vd != null && vd.isActiveDisplay(reqDisplayId)) {
                     if (!settings.allowVirtualDisplay) {
                         return blockedResult(tool, "Virtual Display toggle is OFF in Settings.")
+                    }
+                    val waitMs = virtualObserveRateLimiter.acquireOrRemainingMs(reqDisplayId)
+                    if (waitMs > 0L) {
+                        auditLogger.log("virtual_display", tool, "rate_limited", "Virtual display #$reqDisplayId tree throttled (${waitMs}ms remaining)")
+                        return textResult(
+                            "[RATE_LIMITED] Virtual display observation is limited to once per ${virtualObserveRateLimiter.minIntervalMs}ms. Retry in ${waitMs}ms.",
+                            isError = true
+                        )
                     }
                     val maxNodes = args["max_nodes"]?.jsonPrimitive?.intOrNull?.coerceIn(20, 400) ?: 160
                     val obs = vd.observe(includeTree = true, includeImage = false, maxNodes = maxNodes)
@@ -391,6 +431,7 @@ class DeviceBridgeMcpServer(
                     (if (!pkg.isNullOrBlank()) ", launch $pkg" else "") + ")"
                 if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
                 val res = vd.open(width = w, height = h, dpi = dpi, launchPackage = pkg)
+                auditLogger.log("virtual_display", tool, "allowed_once", summary, "ok=${res.isSuccess}")
                 res.fold(
                     onSuccess = { st ->
                         textResult(
@@ -430,20 +471,24 @@ class DeviceBridgeMcpServer(
                         val act = args["activity"]?.jsonPrimitive?.contentOrNull
                         val summary = "Launch $pkg on virtual display #${vd.state.value.displayId}"
                         if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
-                        vd.launchApp(pkg, act).fold(
-                            onSuccess = { textResult(it.toString()) },
-                            onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
-                        )
+                        executeAuditedVirtualAction(
+                            auditLogger = auditLogger,
+                            tool = tool,
+                            action = action,
+                            summary = summary
+                        ) { vd.launchApp(pkg, act) }
                     }
                     "tap" -> {
                         val x = args["x"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing x", isError = true)
                         val y = args["y"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing y", isError = true)
                         val summary = "Tap virtual display #${vd.state.value.displayId} at ($x, $y)"
                         if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
-                        vd.tap(x, y).fold(
-                            onSuccess = { textResult(it.toString()) },
-                            onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
-                        )
+                        executeAuditedVirtualAction(
+                            auditLogger = auditLogger,
+                            tool = tool,
+                            action = action,
+                            summary = summary
+                        ) { vd.tap(x, y) }
                     }
                     "swipe" -> {
                         val x1 = args["x1"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing x1", isError = true)
@@ -453,31 +498,38 @@ class DeviceBridgeMcpServer(
                         val dur = args["duration_ms"]?.jsonPrimitive?.intOrNull ?: 300
                         val summary = "Swipe virtual display #${vd.state.value.displayId} ($x1,$y1)->($x2,$y2)"
                         if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
-                        vd.swipe(x1, y1, x2, y2, dur).fold(
-                            onSuccess = { textResult(it.toString()) },
-                            onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
-                        )
+                        executeAuditedVirtualAction(
+                            auditLogger = auditLogger,
+                            tool = tool,
+                            action = action,
+                            summary = summary
+                        ) { vd.swipe(x1, y1, x2, y2, dur) }
                     }
                     "input" -> {
                         val text = args["text"]?.jsonPrimitive?.contentOrNull ?: return textResult("[INVALID_ARGS] Missing text", isError = true)
                         val summary = "Input text on virtual display #${vd.state.value.displayId} (${text.length} chars)"
                         if (!confirmIfRequired(tool, summary, "Preview: ${text.take(80)}")) return deniedResult(tool, summary)
-                        vd.inputText(text).fold(
-                            onSuccess = { textResult(it.toString()) },
-                            onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
-                        )
+                        executeAuditedVirtualAction(
+                            auditLogger = auditLogger,
+                            tool = tool,
+                            action = action,
+                            summary = summary
+                        ) { vd.inputText(text) }
                     }
                     "key" -> {
                         val key = args["key"]?.jsonPrimitive?.contentOrNull ?: "back"
                         val summary = "Send key $key to virtual display #${vd.state.value.displayId}"
                         if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
-                        vd.sendKey(key).fold(
-                            onSuccess = { textResult(it.toString()) },
-                            onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
-                        )
+                        executeAuditedVirtualAction(
+                            auditLogger = auditLogger,
+                            tool = tool,
+                            action = action,
+                            summary = summary
+                        ) { vd.sendKey(key) }
                     }
                     "close" -> {
                         vd.close("Closed via MCP")
+                        auditLogger.log("virtual_display", "$tool:close", "auto_allowed", "Closed virtual display via MCP")
                         textResult("""{"ok":true,"closed":true}""")
                     }
                     else -> textResult("[INVALID_ARGS] Unsupported virtual display action: $action", isError = true)
@@ -670,6 +722,47 @@ class DeviceBridgeMcpServer(
         vd: VirtualDisplayController,
         includeTree: Boolean
     ): JsonObject {
+        val displayId = vd.state.value.displayId
+        val waitMs = virtualObserveRateLimiter.acquireOrRemainingMs(displayId)
+        if (waitMs > 0L) {
+            val cached = if (!includeTree) vd.latestFrame.value else null
+            if (cached != null) {
+                val b64 = Base64.getEncoder().encodeToString(cached.jpegBytes)
+                auditLogger.log(
+                    "virtual_display",
+                    "device_screenshot",
+                    "auto_allowed",
+                    "Returned cached virtual display #$displayId frame (${cached.width}x${cached.height}, throttled ${waitMs}ms)"
+                )
+                return buildJsonObject {
+                    putJsonArray("content") {
+                        add(buildJsonObject {
+                            put("type", "image")
+                            put("data", b64)
+                            put("mimeType", "image/jpeg")
+                        })
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put(
+                                "text",
+                                "Virtual display #$displayId (${cached.width}x${cached.height}, encoder=${cached.encoder}, cached=true), container path: /run/dshn-bridge/screens/vd_latest.jpg"
+                            )
+                        })
+                    }
+                    put("isError", false)
+                }
+            }
+            auditLogger.log(
+                "virtual_display",
+                if (includeTree) "observe" else "device_screenshot",
+                "rate_limited",
+                "Virtual display #$displayId observation throttled (${waitMs}ms remaining)"
+            )
+            return textResult(
+                "[RATE_LIMITED] Virtual display observation is limited to once per ${virtualObserveRateLimiter.minIntervalMs}ms. Retry in ${waitMs}ms.",
+                isError = true
+            )
+        }
         val obs = vd.observe(includeTree = includeTree, includeImage = true, skipUnchanged = false)
         return obs.fold(
             onSuccess = { res ->
@@ -798,6 +891,47 @@ class DeviceBridgeMcpServer(
     }
 
     companion object {
+        internal suspend fun executeAuditedVirtualAction(
+            auditLogger: AuditLogger,
+            tool: String,
+            action: String,
+            summary: String,
+            block: suspend () -> Result<JsonObject>
+        ): JsonObject {
+            val res = block()
+            auditLogger.log(
+                category = "virtual_display",
+                tool = "$tool:$action",
+                decision = "allowed_once",
+                summary = summary,
+                detail = if (res.isSuccess) "ok=true" else "ok=false err=${res.exceptionOrNull()?.message.orEmpty().take(120)}"
+            )
+            return res.fold(
+                onSuccess = {
+                    buildJsonObject {
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", it.toString())
+                            })
+                        }
+                        put("isError", false)
+                    }
+                },
+                onFailure = {
+                    buildJsonObject {
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", "[ERROR] ${it.message}")
+                            })
+                        }
+                        put("isError", true)
+                    }
+                }
+            )
+        }
+
         fun toolDefinitionsJson(): JsonArray = JsonArray(
             listOf(
                 tool("device_info", "Read Android device metadata, screen bounds, battery, and accessibility status.") { },

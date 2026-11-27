@@ -1,0 +1,8 @@
+HELLO: {"event":"hello","ok":true,"protocol":1,"sdk":37,"runtime_uid":2000,"driver":"adb","rust_encoder":true}
+OPEN (75.3 ms): {"ok":true,"display_id":13,"width":720,"height":1280,"dpi":300,"driver":"adb","rust_encoder":true,"ui_tree_available":true,"direct_touch_available":true}
+EMPTY_POLL (2.0 ms): unchanged=true encoder=rust
+LAUNCH com.android.settings (165.0 ms): ok=true top=com.android.settings/.homepage.SettingsHomepageActivity
+OBSERVE #1 settled (44.3 ms): encoder=rust size=720x1280 jpeg_bytes=58083 nodes=42 hash=8365961139540580542 top=com.android.settings/.homepage.SettingsHomepageActivity
+OBSERVE #2 dirty-skip (1.9 ms): unchanged=true encoder=rust has_jpeg=false
+TAP (40.0 ms): {"ok":true,"display_id":13,"direct":true}
+CLOSE (24.5 ms): {"ok":true,"closed":true}
