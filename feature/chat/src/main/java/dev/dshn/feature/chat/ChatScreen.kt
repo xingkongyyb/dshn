@@ -71,6 +71,8 @@ fun ChatScreen(
     val messages by vm.messages.collectAsStateWithLifecycle()
     val streaming by vm.streaming.collectAsStateWithLifecycle()
     val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
+    val hasThirdParty by vm.hasConfiguredThirdPartyProvider.collectAsStateWithLifecycle()
+    val hasAnyCredential by vm.hasAnyModelCredential.collectAsStateWithLifecycle()
     val runtimeStatus by vm.runtimeStatus.collectAsStateWithLifecycle()
     val sessionId by vm.activeSessionId.collectAsStateWithLifecycle()
     val sessionBusy by vm.sessionBusy.collectAsStateWithLifecycle()
@@ -120,8 +122,8 @@ fun ChatScreen(
         ?: tr("新对话", "New chat")
 
     val usable = runtimeStatus.state == RuntimeLifecycleState.HEALTHY || runtimeStatus.state == RuntimeLifecycleState.DEGRADED
-    val fastChatReady = hasApiKey && !readOnly && !usable && vm.nativeFastChatAvailable
-    val canChat = (hasApiKey && usable && sessionId != null && sessionAttached && !readOnly && !sessionBusy) || fastChatReady
+    val fastChatReady = (hasApiKey || hasThirdParty) && !readOnly && !usable && vm.nativeFastChatAvailable
+    val canChat = (hasAnyCredential && usable && sessionId != null && sessionAttached && !readOnly && !sessionBusy) || fastChatReady
 
     fun closeDrawer() = scope.launch { drawerState.close() }
 
@@ -184,7 +186,7 @@ fun ChatScreen(
                             runtimeState = runtimeStatus.state,
                             streaming = streaming,
                             sessionBusy = sessionBusy,
-                            hasApiKey = hasApiKey,
+                            hasModelCredential = hasAnyCredential,
                             fastChatReady = fastChatReady,
                             configOptions = configOptions
                         )
@@ -212,7 +214,7 @@ fun ChatScreen(
                     .imePadding()
             ) {
                 ChatBanners(
-                    hasApiKey = hasApiKey,
+                    hasModelCredential = hasAnyCredential,
                     envReady = envManifest.rootfsReady,
                     envInstall = envInstall,
                     runtimeState = runtimeStatus.state,
@@ -340,12 +342,12 @@ private fun ChatTitle(
     runtimeState: RuntimeLifecycleState,
     streaming: Boolean,
     sessionBusy: Boolean,
-    hasApiKey: Boolean,
+    hasModelCredential: Boolean,
     fastChatReady: Boolean,
     configOptions: List<AcpConfigOption>
 ) {
     val (stateText, tone) = when {
-        !hasApiKey -> tr("未设置 API Key", "No API key") to PillTone.WARNING
+        !hasModelCredential -> tr("未配置模型凭证", "No model access") to PillTone.WARNING
         streaming -> tr("正在回复…", "Responding…") to PillTone.INFO
         fastChatReady && runtimeState == RuntimeLifecycleState.STARTING ->
             tr("极速直连就绪 · 容器启动中", "Fast chat ready · starting container") to PillTone.SUCCESS
@@ -373,7 +375,7 @@ private fun ChatTitle(
 
 @Composable
 private fun ChatBanners(
-    hasApiKey: Boolean,
+    hasModelCredential: Boolean,
     envReady: Boolean,
     envInstall: EnvInstallProgress,
     runtimeState: RuntimeLifecycleState,
@@ -402,11 +404,11 @@ private fun ChatBanners(
                 totalBytes = envInstall.totalBytes,
                 fraction = envInstall.fraction
             )
-            !hasApiKey -> InfoBanner(
-                title = tr("还没有设置 API Key", "API key not set"),
+            !hasModelCredential -> InfoBanner(
+                title = tr("还没有配置模型凭证", "Model access not configured"),
                 text = tr(
-                    "DSH 需要 DeepSeek API Key 才能工作。密钥只加密保存在这台手机上。",
-                    "DSH needs a DeepSeek API key. It is stored encrypted on this phone only."
+                    "请登录 DeepSeek 官方账号、设置官方 API Key，或配置第三方 OpenAI 兼容接口。",
+                    "Sign in with your DeepSeek account, set an official API key, or add a third-party OpenAI-compatible provider."
                 ),
                 tone = PillTone.WARNING,
                 actionLabel = tr("去设置", "Set up"),

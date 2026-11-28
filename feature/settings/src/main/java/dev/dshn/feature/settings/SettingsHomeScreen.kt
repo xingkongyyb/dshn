@@ -97,6 +97,9 @@ fun SettingsHomeScreen(
     val ctx = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
+    val hasDeepSeekAccount by vm.hasDeepSeekAccount.collectAsStateWithLifecycle()
+    val hasThirdParty by vm.hasConfiguredThirdPartyProvider.collectAsStateWithLifecycle()
+    val hasAnyCredential by vm.hasAnyModelCredential.collectAsStateWithLifecycle()
     val manifest by vm.envManifest.collectAsStateWithLifecycle()
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
     val runtime by vm.runtimeStatus.collectAsStateWithLifecycle()
@@ -145,9 +148,16 @@ fun SettingsHomeScreen(
                         }
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val credPillLabel = when {
+                                hasDeepSeekAccount && hasApiKey -> tr("官方账号 + Key", "Account + Key")
+                                hasDeepSeekAccount -> tr("DeepSeek 账号已登录", "DeepSeek signed in")
+                                hasApiKey -> tr("官方 API Key 已设置", "API key set")
+                                hasThirdParty -> tr("第三方 OpenAI 已配置", "Third-party ready")
+                                else -> tr("未配置模型凭证", "No model key")
+                            }
                             StatusPill(
-                                if (hasApiKey) tr("API Key 已设置", "API key set") else tr("未设置 API Key", "No API key"),
-                                if (hasApiKey) PillTone.SUCCESS else PillTone.WARNING,
+                                credPillLabel,
+                                if (hasAnyCredential) PillTone.SUCCESS else PillTone.WARNING,
                                 showDot = true
                             )
                             val runtimeUp = runtime.state == RuntimeLifecycleState.HEALTHY || runtime.state == RuntimeLifecycleState.DEGRADED
@@ -169,11 +179,16 @@ fun SettingsHomeScreen(
                 }
             }
             item {
+                val modelSummary = buildList {
+                    if (hasDeepSeekAccount) add(tr("官方账号", "Account"))
+                    if (hasApiKey) add(tr("官方 Key", "Official key"))
+                    if (hasThirdParty) add(tr("第三方 OpenAI", "3rd-party"))
+                }.joinToString(" · ").ifEmpty { tr("未配置", "Not configured") }
                 SettingsGroup(tr("智能体", "Agent")) {
                     SettingsRow(
                         tr("模型与 API Key", "Model & API key"),
                         icon = Icons.Rounded.Key,
-                        subtitle = if (hasApiKey) tr("已设置", "Configured") else tr("未设置", "Not set"),
+                        subtitle = modelSummary,
                         onClick = onOpenModel
                     )
                     SettingsDivider()

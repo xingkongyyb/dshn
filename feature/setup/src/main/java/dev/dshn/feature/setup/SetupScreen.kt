@@ -35,7 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +83,7 @@ import dev.dshn.core.ui.CheckRow
 import dev.dshn.core.ui.DEEPSEEK_API_KEYS_URL
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PermissionTierCards
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.RootfsPrepGuide
@@ -110,7 +114,7 @@ fun SetupScreen(
     val initialStep = remember(reopened) { vm.initialWizardStep(reopened, steps.size) }
     var stepIndex by rememberSaveable(reopened) { mutableIntStateOf(initialStep) }
     val step = steps[stepIndex]
-    val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
+    val hasAnyCredential by vm.hasAnyModelCredential.collectAsStateWithLifecycle()
     var apiDraft by rememberSaveable { mutableStateOf("") }
     var savingKey by remember { mutableStateOf(false) }
 
@@ -250,7 +254,7 @@ fun SetupScreen(
                                     }
                                 }
                             }
-                        } else if (hasApiKey) {
+                        } else if (hasAnyCredential) {
                             PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
                         } else {
                             PrimaryButton(tr("保存并继续", "Save and continue"), enabled = false, tag = "setup_primary_button") {}
@@ -491,21 +495,99 @@ private fun EnvironmentStep(vm: SetupViewModel) {
 @Composable
 private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> Unit) {
     val ctx = LocalContext.current
+    val isZh = LocalIsZh.current
     val masked by vm.apiKeyMasked.collectAsStateWithLifecycle()
     val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
+    val accountState by vm.deepSeekAccountState.collectAsStateWithLifecycle()
 
     StepHeader(
-        tr("连接 DeepSeek", "Connect DeepSeek"),
-        tr("输入你在 DeepSeek 开放平台创建的 API Key。", "Enter an API key created on the DeepSeek platform.")
+        tr("连接 DeepSeek 或模型服务", "Connect DeepSeek or model"),
+        tr(
+            "可以直接登录 DeepSeek 开放平台官方账号，或输入官方 API Key；第三方 OpenAI 接口可在进入应用后于设置中添加。",
+            "Sign in with your official DeepSeek account or enter an official API key. Third-party OpenAI providers can also be added in Settings."
+        )
     )
+
+    SettingsGroup(tr("方式一：DeepSeek 官方账号登录（推荐）", "Option 1: DeepSeek official account")) {
+        SettingsRow(
+            title = if (accountState.signedIn) {
+                accountState.profile?.displayName
+                    ?: accountState.profile?.contact
+                    ?: tr("已登录 DeepSeek 开放平台账号", "Signed in to DeepSeek account")
+            } else {
+                tr("登录 DeepSeek 开放平台账号", "Sign in with DeepSeek account")
+            },
+            subtitle = when {
+                accountState.signedIn -> tr("免创建 API Key，直接调用官方 DeepSeek 模型", "Ready to call official DeepSeek models directly")
+                accountState.signingIn -> tr("请在浏览器中完成授权，完成后会自动返回", "Finish signing in in your browser to return")
+                else -> tr("通过官方 OAuth 授权登录，安全加密保存在本机", "Official OAuth sign-in, encrypted on device")
+            },
+            icon = Icons.Rounded.AccountCircle,
+            iconTint = if (accountState.signedIn) LocalDshnColors.current.success else MaterialTheme.colorScheme.primary,
+            showChevron = false,
+            trailing = {
+                if (accountState.signingIn) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else if (accountState.signedIn) {
+                    StatusPill(tr("已登录", "Signed in"), PillTone.SUCCESS, showDot = true)
+                }
+            }
+        )
+        Column(
+            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!accountState.error.isNullOrBlank()) {
+                InfoBanner(text = accountState.error.orEmpty(), tone = PillTone.ERROR)
+            }
+            if (!accountState.signedIn) {
+                if (accountState.signingIn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        accountState.authorizeUrl?.let { url ->
+                            FilledTonalButton(onClick = { openUrl(ctx, url) }) {
+                                Text(tr("重新打开授权页", "Open auth page"))
+                            }
+                        }
+                        OutlinedButton(onClick = { vm.cancelDeepSeekAccountSignIn() }) {
+                            Text(tr("取消", "Cancel"))
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            vm.startDeepSeekAccountSignIn(isZh = isZh) { url ->
+                                openUrl(ctx, url)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_deepseek_signin_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("使用 DeepSeek 官方账号登录", "Sign in with DeepSeek"))
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+
+    Text(
+        tr("方式二：DeepSeek 官方 API Key", "Option 2: DeepSeek official API key"),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(10.dp))
 
     if (hasApiKey) {
         InfoBanner(
-            title = tr("已设置 API Key", "API key is set"),
+            title = tr("已设置官方 API Key", "Official API key is set"),
             text = (masked ?: "sk-••••••••") + tr("。如需更换，在下方输入新的 Key。", ". Enter a new key below to replace it."),
             tone = PillTone.SUCCESS
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
     }
 
     ApiKeyField(draft, onDraft)
@@ -522,8 +604,8 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
         Spacer(Modifier.width(8.dp))
         Text(
             tr(
-                "Key 用 AndroidKeyStore 加密保存在本机。为了让 DSH 使用，容器内也会保留一份副本（仅本应用可读）。建议为手机单独创建一个低额度的 Key。",
-                "The key is encrypted with AndroidKeyStore. A copy is kept inside the container (readable only by this app) so DSH can use it. Consider a dedicated low-limit key for your phone."
+                "账号凭证与 API Key 均用 AndroidKeyStore 加密保存。如需使用其他 OpenAI 格式第三方模型，完成向导后在「设置 › 模型与 API Key」中独立配置并手动拉取模型即可。",
+                "Account tokens and API keys are encrypted with AndroidKeyStore. Third-party OpenAI-compatible APIs can be configured separately under Settings › Model & API key."
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -596,6 +678,8 @@ private fun BackgroundStep() {
 @Composable
 private fun DoneStep(vm: SetupViewModel) {
     val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
+    val hasDeepSeekAccount by vm.hasDeepSeekAccount.collectAsStateWithLifecycle()
+    val hasAnyCredential by vm.hasAnyModelCredential.collectAsStateWithLifecycle()
     val manifest by vm.envManifest.collectAsStateWithLifecycle()
     val install by vm.envInstallProgress.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -609,7 +693,7 @@ private fun DoneStep(vm: SetupViewModel) {
         }
     }
     Spacer(Modifier.height(20.dp))
-    val allReady = hasApiKey && manifest.rootfsReady
+    val allReady = hasAnyCredential && manifest.rootfsReady
     Text(
         if (allReady) tr("一切就绪", "You're all set") else tr("基本设置完成", "Basic setup done"),
         style = MaterialTheme.typography.headlineSmall,
@@ -629,8 +713,15 @@ private fun DoneStep(vm: SetupViewModel) {
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(Modifier.height(24.dp))
+    val credStatus = when {
+        hasDeepSeekAccount && hasApiKey -> tr("官方账号 + Key", "Account + Key")
+        hasDeepSeekAccount -> tr("官方账号已登录", "Signed in")
+        hasApiKey -> tr("官方 Key 已设置", "API key set")
+        hasAnyCredential -> tr("第三方已配置", "Third-party set")
+        else -> tr("未配置", "Missing")
+    }
     SettingsGroup(title = null) {
-        SummaryRow(tr("API Key", "API key"), if (hasApiKey) tr("已设置", "Set") else tr("未设置", "Missing"), hasApiKey)
+        SummaryRow(tr("模型凭证", "Model access"), credStatus, hasAnyCredential)
         SettingsDivider(indent = 16.dp)
         SummaryRow(
             tr("运行环境", "Runtime"),

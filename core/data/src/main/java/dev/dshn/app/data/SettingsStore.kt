@@ -12,6 +12,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 @Serializable
 enum class PermissionTier(val envValue: String, val displayName: String) {
@@ -90,6 +91,8 @@ data class AppSettings(
     val deepseekBaseUrl: String? = null,
     val deepseekSearchBaseUrl: String? = null,
     val webSearchProvider: String = "",
+    /** Third-party OpenAI-compatible API providers (separate from DeepSeek official API Key). */
+    val thirdPartyProviders: List<ThirdPartyProviderConfig> = emptyList(),
     /** Set once the first-run setup wizard has been finished or skipped. */
     val onboardingCompleted: Boolean = false,
     /** Set once the user advances through the first-run setup wizard so process death mid-wizard does not skip remaining steps. */
@@ -115,7 +118,11 @@ class SettingsStore(
     private val securityDir = File(rootFilesDir, "security")
     private val settingsFile = File(securityDir, "settings.json")
     private val secretsFile = File(securityDir, "secrets.enc")
-    private val containerApiKeyFile = File(rootFilesDir, "linux/ubuntu/root/.dsh/api_key")
+    private val thirdPartyKeysFile = File(securityDir, "third_party_keys.enc")
+    private val deepSeekAccountFile = File(securityDir, "deepseek_account.enc")
+    private val deepSeekDeviceIdFile = File(securityDir, "deepseek_device_id")
+    private val containerDshDir = File(rootFilesDir, "linux/ubuntu/root/.dsh")
+    private val containerApiKeyFile = File(containerDshDir, "api_key")
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -123,12 +130,32 @@ class SettingsStore(
     private val _hasApiKey = MutableStateFlow(computeHasApiKey())
     val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
 
+    private val _deepSeekAccountSummary = MutableStateFlow(loadDeepSeekAccountGrant()?.toSummary())
+    val deepSeekAccountSummary: StateFlow<DeepSeekAccountSummary?> = _deepSeekAccountSummary.asStateFlow()
+
+    private val _hasDeepSeekAccount = MutableStateFlow(_deepSeekAccountSummary.value != null)
+    val hasDeepSeekAccount: StateFlow<Boolean> = _hasDeepSeekAccount.asStateFlow()
+
+    private val _thirdPartyKeyMasks = MutableStateFlow(computeThirdPartyKeyMasks())
+    val thirdPartyKeyMasks: StateFlow<Map<String, String>> = _thirdPartyKeyMasks.asStateFlow()
+
+    private val _hasConfiguredThirdPartyProvider = MutableStateFlow(computeHasConfiguredThirdParty())
+    val hasConfiguredThirdPartyProvider: StateFlow<Boolean> = _hasConfiguredThirdPartyProvider.asStateFlow()
+
+    private val _hasAnyModelCredential = MutableStateFlow(computeHasAnyModelCredential())
+    val hasAnyModelCredential: StateFlow<Boolean> = _hasAnyModelCredential.asStateFlow()
+
     fun current(): AppSettings = _settings.value
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings {
-        val next = transform(_settings.value)
+        val prev = _settings.value
+        val next = transform(prev)
         _settings.value = next
         saveSettings(next)
+        if (prev.thirdPartyProviders != next.thirdPartyProviders) {
+            refreshCredentialStates()
+            syncContainerProviderFilesQuietly()
+        }
         return next
     }
 
@@ -162,6 +189,8 @@ class SettingsStore(
             setOwnerOnlyPermissions(containerApiKeyFile)
         }
         _hasApiKey.value = computeHasApiKey()
+        refreshCredentialStates()
+        syncContainerProviderFilesQuietly()
     }
 
     fun ensureContainerApiKeySynced() {
@@ -176,6 +205,151 @@ class SettingsStore(
         containerApiKeyFile.parentFile?.mkdirs()
         atomicWriteText(containerApiKeyFile, key)
         setOwnerOnlyPermissions(containerApiKeyFile)
+    }
+
+    /**
+     * Ensures official API key file, `.credentials.yaml`, and `dshn-providers.patch.yml` are all
+     * up to date inside `/root/.dsh` before launching or reloading DSH.
+     */
+    fun ensureContainerConfigSynced() {
+        ensureContainerApiKeySynced()
+        syncContainerProviderFilesQuietly()
+    }
+
+    fun getOrCreateDeepSeekDeviceId(): String {
+        if (deepSeekDeviceIdFile.exists()) {
+            val existing = runCatching { deepSeekDeviceIdFile.readText(Charsets.UTF_8).trim() }.getOrNull()
+            if (!existing.isNullOrBlank()) return existing
+        }
+        val created = UUID.randomUUID().toString()
+        ensureSecurityDir()
+        atomicWriteText(deepSeekDeviceIdFile, created)
+        setOwnerOnlyPermissions(deepSeekDeviceIdFile)
+        return created
+    }
+
+    fun getDeepSeekAccountGrant(): DeepSeekAccountGrant? = loadDeepSeekAccountGrant()
+
+    fun setDeepSeekAccountGrant(grant: DeepSeekAccountGrant?) {
+        ensureSecurityDir()
+        if (grant == null || grant.token.isBlank()) {
+            if (deepSeekAccountFile.exists()) deepSeekAccountFile.delete()
+            _deepSeekAccountSummary.value = null
+            _hasDeepSeekAccount.value = false
+        } else {
+            val blob = cipher.encrypt(json.encodeToString(grant).toByteArray(Charsets.UTF_8))
+            atomicWriteBytes(deepSeekAccountFile, blob)
+            setOwnerOnlyPermissions(deepSeekAccountFile)
+            _deepSeekAccountSummary.value = grant.toSummary()
+            _hasDeepSeekAccount.value = true
+        }
+        refreshCredentialStates()
+        syncContainerProviderFilesQuietly()
+    }
+
+    fun getThirdPartyApiKey(providerId: String): String? =
+        loadThirdPartyApiKeys()[providerId]?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun getAllThirdPartyApiKeys(): Map<String, String> = loadThirdPartyApiKeys()
+
+    fun setThirdPartyApiKey(providerId: String, rawKey: String) {
+        val trimmed = rawKey.trim()
+        val current = loadThirdPartyApiKeys().toMutableMap()
+        if (trimmed.isEmpty()) {
+            current.remove(providerId)
+        } else {
+            current[providerId] = trimmed
+        }
+        saveThirdPartyApiKeys(current)
+        _thirdPartyKeyMasks.value = current.mapValues { (_, v) -> maskApiKey(v) }
+        refreshCredentialStates()
+        syncContainerProviderFilesQuietly()
+    }
+
+    fun removeThirdPartyApiKey(providerId: String) {
+        setThirdPartyApiKey(providerId, "")
+    }
+
+    /**
+     * Returns the first enabled third-party provider that has a baseUrl, saved API key, and
+     * at least one enabled model (for OpenAI-compatible fast-chat fallback when no official key is set).
+     */
+    fun firstReadyThirdPartyFastChatConfig(): Triple<ThirdPartyProviderConfig, String, ThirdPartyModelEntry>? {
+        val keys = loadThirdPartyApiKeys()
+        val active = DshContainerConfigSync.activeThirdPartyProviders(_settings.value.thirdPartyProviders, keys)
+        val first = active.firstOrNull() ?: return null
+        val key = keys[first.id]?.trim().takeIf { !it.isNullOrEmpty() } ?: return null
+        val model = first.enabledModels().firstOrNull() ?: return null
+        return Triple(first, key, model)
+    }
+
+    fun getActiveThirdPartyEnvVars(): Map<String, String> =
+        DshContainerConfigSync.buildThirdPartyEnvVars(
+            providers = _settings.value.thirdPartyProviders,
+            thirdPartyApiKeys = loadThirdPartyApiKeys()
+        )
+
+    private fun refreshCredentialStates() {
+        _hasConfiguredThirdPartyProvider.value = computeHasConfiguredThirdParty()
+        _hasAnyModelCredential.value = computeHasAnyModelCredential()
+    }
+
+    private fun computeHasConfiguredThirdParty(): Boolean {
+        val keys = loadThirdPartyApiKeys()
+        return DshContainerConfigSync.activeThirdPartyProviders(_settings.value.thirdPartyProviders, keys).isNotEmpty()
+    }
+
+    private fun computeHasAnyModelCredential(): Boolean =
+        _hasApiKey.value || _hasDeepSeekAccount.value || _hasConfiguredThirdPartyProvider.value
+
+    private fun computeThirdPartyKeyMasks(): Map<String, String> =
+        loadThirdPartyApiKeys().mapValues { (_, v) -> maskApiKey(v) }
+
+    private fun loadThirdPartyApiKeys(): Map<String, String> {
+        if (!thirdPartyKeysFile.exists()) return emptyMap()
+        return runCatching {
+            val raw = String(cipher.decrypt(thirdPartyKeysFile.readBytes()), Charsets.UTF_8)
+            json.decodeFromString<Map<String, String>>(raw)
+                .filterValues { it.isNotBlank() }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveThirdPartyApiKeys(map: Map<String, String>) {
+        ensureSecurityDir()
+        if (map.isEmpty()) {
+            if (thirdPartyKeysFile.exists()) thirdPartyKeysFile.delete()
+            return
+        }
+        val blob = cipher.encrypt(json.encodeToString(map).toByteArray(Charsets.UTF_8))
+        atomicWriteBytes(thirdPartyKeysFile, blob)
+        setOwnerOnlyPermissions(thirdPartyKeysFile)
+    }
+
+    private fun loadDeepSeekAccountGrant(): DeepSeekAccountGrant? {
+        if (!deepSeekAccountFile.exists()) return null
+        return runCatching {
+            val raw = String(cipher.decrypt(deepSeekAccountFile.readBytes()), Charsets.UTF_8)
+            json.decodeFromString<DeepSeekAccountGrant>(raw).takeIf { it.token.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun syncContainerProviderFilesQuietly() {
+        runCatching {
+            val grant = loadDeepSeekAccountGrant()
+            val deviceId = if (grant != null || deepSeekDeviceIdFile.exists()) {
+                getOrCreateDeepSeekDeviceId()
+            } else {
+                null
+            }
+            DshContainerConfigSync.syncToContainerDir(
+                dshHomeDir = containerDshDir,
+                settings = _settings.value,
+                hasOfficialApiKey = _hasApiKey.value,
+                grant = grant,
+                deviceId = deviceId,
+                thirdPartyApiKeys = loadThirdPartyApiKeys()
+            )
+        }
     }
 
     private fun computeHasApiKey(): Boolean {

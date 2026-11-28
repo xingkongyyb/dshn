@@ -149,6 +149,11 @@ class RuntimeService : Service(), RuntimeEventSink {
                 supervisor.installPnpmFromBridge()
             }
 
+        override fun syncProvidersFromBridge(providersJson: String?): String =
+            runBinderRpc {
+                supervisor.syncProvidersFromBridge(providersJson.orEmpty().ifBlank { "{}" })
+            }
+
         override fun sendPrompt(requestId: String?, sessionId: String?, text: String?) {
             supervisor.sendPromptAsync(requestId.orEmpty(), sessionId.orEmpty(), text.orEmpty())
         }

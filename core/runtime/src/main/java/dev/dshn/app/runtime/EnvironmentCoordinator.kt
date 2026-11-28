@@ -127,7 +127,7 @@ class EnvironmentCoordinator(
         if (needsBundledInstall) {
             installBundledEnvironmentInternal(reinstall = currentManifest.rootfsReady, autoStartIfReady = !setupRequired)
         } else if ((!setupRequired || settingsStore.current().onboardingCompleted) &&
-            settingsStore.hasApiKey.value &&
+            settingsStore.hasAnyModelCredential.value &&
             envManager.isRootfsReady()
         ) {
             _runtimeReattachRequests.tryEmit(Unit)
@@ -170,14 +170,14 @@ class EnvironmentCoordinator(
         }
         res.fold(
             onSuccess = { manifest ->
-                runCatching { settingsStore.ensureContainerApiKeySynced() }
+                runCatching { settingsStore.ensureContainerConfigSynced() }
                 _envManifest.value = manifest
                 _envInstallProgress.value = EnvInstallProgress(inProgress = false)
                 if (reinstall) {
                     statusBannerBus.show(
                         t(
-                            "内置运行环境已重新安装（对话与 API Key 已保留）",
-                            "Bundled runtime reinstalled (chats & API key preserved)"
+                            "内置运行环境已重新安装（对话与模型凭证已保留）",
+                            "Bundled runtime reinstalled (chats & credentials preserved)"
                         )
                     )
                 }
@@ -185,7 +185,7 @@ class EnvironmentCoordinator(
                         wasRunning = wasRunning,
                         autoStartIfReady = autoStartIfReady,
                         onboardingCompleted = settingsStore.current().onboardingCompleted,
-                        hasApiKey = settingsStore.hasApiKey.value,
+                        hasApiKey = settingsStore.hasAnyModelCredential.value,
                         runtimeAlreadyUsable = isRuntimeUsable()
                     )
                 ) {

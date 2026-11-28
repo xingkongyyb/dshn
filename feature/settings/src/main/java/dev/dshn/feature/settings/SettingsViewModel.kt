@@ -16,6 +16,13 @@ import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.PermissionTier
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.data.ThirdPartyModelEntry
+import dev.dshn.app.data.ThirdPartyModelFetcher
+import dev.dshn.app.data.ThirdPartyProviderConfig
+import dev.dshn.app.data.normalizeOpenAiBaseUrl
+import dev.dshn.app.data.sanitizeThirdPartyProviderId
+import dev.dshn.app.runtime.DeepSeekAccountManager
+import dev.dshn.app.runtime.DeepSeekAccountUiState
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
@@ -32,10 +39,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+data class ThirdPartyFetchUiState(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val lastFetchedCount: Int? = null
+)
+
 class SettingsViewModel(
     private val settingsStore: SettingsStore,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
     private val environmentCoordinator: EnvironmentCoordinator,
+    private val deepSeekAccountManager: DeepSeekAccountManager,
     private val rootAuthManager: RootAuthManager,
     private val auditLogger: AuditLogger,
     private val clipboardHelper: ClipboardHelper,
@@ -44,6 +58,11 @@ class SettingsViewModel(
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
     val hasApiKey: StateFlow<Boolean> = settingsStore.hasApiKey
+    val hasDeepSeekAccount: StateFlow<Boolean> = settingsStore.hasDeepSeekAccount
+    val hasConfiguredThirdPartyProvider: StateFlow<Boolean> = settingsStore.hasConfiguredThirdPartyProvider
+    val hasAnyModelCredential: StateFlow<Boolean> = settingsStore.hasAnyModelCredential
+    val deepSeekAccountState: StateFlow<DeepSeekAccountUiState> = deepSeekAccountManager.state
+    val thirdPartyKeyMasks: StateFlow<Map<String, String>> = settingsStore.thirdPartyKeyMasks
     val apiKeyMasked: StateFlow<String?> = runtimeSessionCoordinator.apiKeyMasked
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
@@ -58,12 +77,339 @@ class SettingsViewModel(
     private val _localPluginStagingBytes = MutableStateFlow(0L)
     val localPluginStagingBytes: StateFlow<Long> = _localPluginStagingBytes.asStateFlow()
 
+    private val _thirdPartyFetchStates = MutableStateFlow<Map<String, ThirdPartyFetchUiState>>(emptyMap())
+    val thirdPartyFetchStates: StateFlow<Map<String, ThirdPartyFetchUiState>> = _thirdPartyFetchStates.asStateFlow()
+
     fun onSettingsHomeEntered() {
         environmentCoordinator.refreshManifestOnly()
     }
 
-    fun onModelSettingsEntered() {
+    fun onModelSettingsEntered(isZh: Boolean = true) {
         runtimeSessionCoordinator.refreshApiKeyMask()
+        if (settingsStore.hasDeepSeekAccount.value) {
+            deepSeekAccountManager.refreshAccountDetails(isZh = isZh)
+        }
+    }
+
+    // --- DeepSeek Official Account Login ---
+
+    fun startDeepSeekAccountSignIn(isZh: Boolean, openBrowserUrl: (String) -> Unit) {
+        deepSeekAccountManager.startSignIn(
+            isZh = isZh,
+            openBrowserUrl = openBrowserUrl,
+            onSignedIn = {
+                runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+                    triggerRestartHintIfRunning = false,
+                    autoStartIfStopped = true
+                )
+            }
+        )
+    }
+
+    fun cancelDeepSeekAccountSignIn() {
+        deepSeekAccountManager.cancelSignIn()
+    }
+
+    fun refreshDeepSeekAccountDetails(isZh: Boolean) {
+        deepSeekAccountManager.refreshAccountDetails(isZh = isZh)
+    }
+
+    fun signOutDeepSeekAccount(isZh: Boolean) {
+        deepSeekAccountManager.signOut(
+            isZh = isZh,
+            onSignedOut = {
+                runtimeSessionCoordinator.syncModelProvidersAfterEdit(triggerRestartHintIfRunning = false)
+            }
+        )
+    }
+
+    // --- Third-Party OpenAI-Compatible Providers (Manual Model Fetching Only) ---
+
+    fun addThirdPartyProvider(displayName: String, baseUrl: String, apiKey: String): String? {
+        val cleanName = displayName.trim()
+        val cleanUrl = normalizeOpenAiBaseUrl(baseUrl)
+        if (cleanName.isEmpty()) {
+            statusBannerBus.showLocalized("请填写服务商名称", "Please enter a provider name")
+            return null
+        }
+        if (cleanUrl.isEmpty() || (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))) {
+            statusBannerBus.showLocalized(
+                "Base URL 必须以 http:// 或 https:// 开头",
+                "Base URL must start with http:// or https://"
+            )
+            return null
+        }
+        val existingIds = settingsStore.current().thirdPartyProviders.map { it.id }.toSet()
+        val id = sanitizeThirdPartyProviderId(cleanName, existingIds)
+        val entry = ThirdPartyProviderConfig(
+            id = id,
+            displayName = cleanName,
+            baseUrl = cleanUrl,
+            enabled = true,
+            models = emptyList()
+        )
+        settingsStore.update { cur ->
+            cur.copy(thirdPartyProviders = cur.thirdPartyProviders + entry)
+        }
+        if (apiKey.isNotBlank()) {
+            settingsStore.setThirdPartyApiKey(id, apiKey)
+        }
+        statusBannerBus.showLocalized(
+            "已添加「$cleanName」，请点击「拉取模型列表」或手动添加模型 ID",
+            "Added \"$cleanName\". Tap \"Fetch models\" or add a model ID manually."
+        )
+        return id
+    }
+
+    fun updateThirdPartyProvider(
+        providerId: String,
+        displayName: String,
+        baseUrl: String,
+        newApiKey: String?,
+        enabled: Boolean
+    ) {
+        val cleanName = displayName.trim()
+        val cleanUrl = normalizeOpenAiBaseUrl(baseUrl)
+        if (cleanName.isEmpty() || cleanUrl.isEmpty()) {
+            statusBannerBus.showLocalized("名称与 Base URL 不能为空", "Name and Base URL are required")
+            return
+        }
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id == providerId) {
+                        p.copy(displayName = cleanName, baseUrl = cleanUrl, enabled = enabled)
+                    } else {
+                        p
+                    }
+                }
+            )
+        }
+        if (!newApiKey.isNullOrBlank()) {
+            settingsStore.setThirdPartyApiKey(providerId, newApiKey)
+        }
+        statusBannerBus.showLocalized("已保存第三方接口设置", "Third-party provider saved")
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = true
+        )
+    }
+
+    fun setThirdPartyProviderEnabled(providerId: String, enabled: Boolean) {
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id == providerId) p.copy(enabled = enabled) else p
+                }
+            )
+        }
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = enabled
+        )
+    }
+
+    fun saveThirdPartyApiKey(providerId: String, rawKey: String) {
+        settingsStore.setThirdPartyApiKey(providerId, rawKey)
+        statusBannerBus.showLocalized(
+            if (rawKey.isBlank()) "已清除该第三方 API Key" else "第三方 API Key 已独立加密保存",
+            if (rawKey.isBlank()) "Third-party API key cleared" else "Third-party API key saved (encrypted)"
+        )
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = rawKey.isNotBlank()
+        )
+    }
+
+    fun deleteThirdPartyProvider(providerId: String) {
+        settingsStore.update { cur ->
+            cur.copy(thirdPartyProviders = cur.thirdPartyProviders.filterNot { it.id == providerId })
+        }
+        settingsStore.removeThirdPartyApiKey(providerId)
+        _thirdPartyFetchStates.value = _thirdPartyFetchStates.value - providerId
+        statusBannerBus.showLocalized("已删除该第三方服务商", "Removed third-party provider")
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(triggerRestartHintIfRunning = true)
+    }
+
+    /**
+     * Explicitly triggered by the user clicking "拉取模型列表". Never called automatically.
+     */
+    fun fetchThirdPartyModelsManually(
+        providerId: String,
+        overrideBaseUrl: String? = null,
+        overrideApiKey: String? = null
+    ) {
+        val provider = settingsStore.current().thirdPartyProviders.firstOrNull { it.id == providerId } ?: return
+        val effectiveUrl = normalizeOpenAiBaseUrl(overrideBaseUrl?.takeIf { it.isNotBlank() } ?: provider.baseUrl)
+        if (!overrideBaseUrl.isNullOrBlank() && effectiveUrl != provider.baseUrl) {
+            settingsStore.update { cur ->
+                cur.copy(
+                    thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                        if (p.id == providerId) p.copy(baseUrl = effectiveUrl) else p
+                    }
+                )
+            }
+        }
+        if (!overrideApiKey.isNullOrBlank()) {
+            settingsStore.setThirdPartyApiKey(providerId, overrideApiKey)
+        }
+        val effectiveKey = overrideApiKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: settingsStore.getThirdPartyApiKey(providerId)
+
+        _thirdPartyFetchStates.value = _thirdPartyFetchStates.value + (
+            providerId to ThirdPartyFetchUiState(loading = true, error = null)
+        )
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ThirdPartyModelFetcher.fetchModels(effectiveUrl, effectiveKey)
+            res.fold(
+                onSuccess = { fetched ->
+                    val currentProvider = settingsStore.current().thirdPartyProviders
+                        .firstOrNull { it.id == providerId } ?: return@fold
+                    val merged = ThirdPartyModelFetcher.mergeFetchedModels(currentProvider.models, fetched)
+                    val enabledCount = merged.count { it.enabled }
+                    settingsStore.update { cur ->
+                        cur.copy(
+                            thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                                if (p.id == providerId) {
+                                    p.copy(models = merged, lastFetchedAtMs = System.currentTimeMillis())
+                                } else {
+                                    p
+                                }
+                            }
+                        )
+                    }
+                    _thirdPartyFetchStates.value = _thirdPartyFetchStates.value + (
+                        providerId to ThirdPartyFetchUiState(
+                            loading = false,
+                            error = null,
+                            lastFetchedCount = fetched.size
+                        )
+                    )
+                    statusBannerBus.showLocalized(
+                        if (enabledCount > 0) {
+                            "已拉取 ${fetched.size} 个模型（当前已启用 $enabledCount 个）"
+                        } else {
+                            "已拉取 ${fetched.size} 个模型，请勾选需要启用的模型"
+                        },
+                        if (enabledCount > 0) {
+                            "Fetched ${fetched.size} model(s) ($enabledCount enabled)"
+                        } else {
+                            "Fetched ${fetched.size} model(s). Select the ones you want to enable."
+                        }
+                    )
+                    if (enabledCount > 0) {
+                        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+                            triggerRestartHintIfRunning = true,
+                            autoStartIfStopped = true
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: err.javaClass.simpleName
+                    _thirdPartyFetchStates.value = _thirdPartyFetchStates.value + (
+                        providerId to ThirdPartyFetchUiState(loading = false, error = msg)
+                    )
+                    statusBannerBus.showLocalized("拉取模型失败：$msg", "Failed to fetch models: $msg")
+                }
+            )
+        }
+    }
+
+    fun toggleThirdPartyModelEnabled(providerId: String, modelId: String, enabled: Boolean) {
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else p.copy(
+                        models = p.models.map { m ->
+                            if (m.id == modelId) m.copy(enabled = enabled) else m
+                        }
+                    )
+                }
+            )
+        }
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = false,
+            autoStartIfStopped = enabled
+        )
+    }
+
+    fun setFilteredThirdPartyModelsEnabled(providerId: String, enabled: Boolean, query: String) {
+        val q = query.trim().lowercase()
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else p.copy(
+                        models = p.models.map { m ->
+                            val matches = q.isEmpty() ||
+                                m.id.lowercase().contains(q) ||
+                                m.name.lowercase().contains(q)
+                            if (matches) m.copy(enabled = enabled) else m
+                        }
+                    )
+                }
+            )
+        }
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = enabled
+        )
+    }
+
+    fun addManualThirdPartyModel(providerId: String, modelId: String, supportsImage: Boolean = false) {
+        val cleanId = modelId.trim()
+        if (cleanId.isEmpty()) return
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else {
+                        val existing = p.models.firstOrNull { it.id == cleanId }
+                        val nextModels = if (existing != null) {
+                            p.models.map { m ->
+                                if (m.id == cleanId) m.copy(enabled = true, supportsImage = m.supportsImage || supportsImage) else m
+                            }
+                        } else {
+                            listOf(
+                                ThirdPartyModelEntry(
+                                    id = cleanId,
+                                    name = cleanId,
+                                    enabled = true,
+                                    supportsImage = supportsImage
+                                )
+                            ) + p.models
+                        }
+                        p.copy(models = nextModels)
+                    }
+                }
+            )
+        }
+        statusBannerBus.showLocalized("已添加并启用模型：$cleanId", "Added & enabled model: $cleanId")
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = true
+        )
+    }
+
+    fun removeThirdPartyModel(providerId: String, modelId: String) {
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else p.copy(models = p.models.filterNot { it.id == modelId })
+                }
+            )
+        }
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(triggerRestartHintIfRunning = true)
+    }
+
+    fun applyThirdPartyProvidersToRuntime() {
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = true
+        )
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -299,6 +645,7 @@ class SettingsViewModel(
         private val settingsStore: SettingsStore,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
         private val environmentCoordinator: EnvironmentCoordinator,
+        private val deepSeekAccountManager: DeepSeekAccountManager,
         private val rootAuthManager: RootAuthManager,
         private val auditLogger: AuditLogger,
         private val clipboardHelper: ClipboardHelper,
@@ -311,6 +658,7 @@ class SettingsViewModel(
                 settingsStore = settingsStore,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,
                 environmentCoordinator = environmentCoordinator,
+                deepSeekAccountManager = deepSeekAccountManager,
                 rootAuthManager = rootAuthManager,
                 auditLogger = auditLogger,
                 clipboardHelper = clipboardHelper,

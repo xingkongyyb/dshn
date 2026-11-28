@@ -9,6 +9,8 @@ import dev.dshn.app.data.PermissionTier
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.BundledEnvManifest
+import dev.dshn.app.runtime.DeepSeekAccountManager
+import dev.dshn.app.runtime.DeepSeekAccountUiState
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
@@ -19,12 +21,16 @@ class SetupViewModel(
     private val settingsStore: SettingsStore,
     private val environmentCoordinator: EnvironmentCoordinator,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
+    private val deepSeekAccountManager: DeepSeekAccountManager,
     private val clipboardHelper: ClipboardHelper,
     private val statusBannerBus: StatusBannerBus
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
     val hasApiKey: StateFlow<Boolean> = settingsStore.hasApiKey
+    val hasDeepSeekAccount: StateFlow<Boolean> = settingsStore.hasDeepSeekAccount
+    val hasAnyModelCredential: StateFlow<Boolean> = settingsStore.hasAnyModelCredential
+    val deepSeekAccountState: StateFlow<DeepSeekAccountUiState> = deepSeekAccountManager.state
     val apiKeyMasked: StateFlow<String?> = runtimeSessionCoordinator.apiKeyMasked
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val bundledEnvManifest: StateFlow<BundledEnvManifest?> = environmentCoordinator.bundledEnvManifest
@@ -65,6 +71,23 @@ class SetupViewModel(
         runtimeSessionCoordinator.saveApiKey(key = key, autoStartRuntime = false, onResult = onResult)
     }
 
+    fun startDeepSeekAccountSignIn(isZh: Boolean, openBrowserUrl: (String) -> Unit) {
+        deepSeekAccountManager.startSignIn(
+            isZh = isZh,
+            openBrowserUrl = openBrowserUrl,
+            onSignedIn = {
+                runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+                    triggerRestartHintIfRunning = false,
+                    autoStartIfStopped = false
+                )
+            }
+        )
+    }
+
+    fun cancelDeepSeekAccountSignIn() {
+        deepSeekAccountManager.cancelSignIn()
+    }
+
     fun setPermissionTier(tier: PermissionTier) {
         if (settingsStore.current().permissionMode == tier) return
         settingsStore.update { it.copy(permissionMode = tier) }
@@ -96,6 +119,7 @@ class SetupViewModel(
         private val settingsStore: SettingsStore,
         private val environmentCoordinator: EnvironmentCoordinator,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
+        private val deepSeekAccountManager: DeepSeekAccountManager,
         private val clipboardHelper: ClipboardHelper,
         private val statusBannerBus: StatusBannerBus
     ) : ViewModelProvider.Factory {
@@ -106,6 +130,7 @@ class SetupViewModel(
                 settingsStore = settingsStore,
                 environmentCoordinator = environmentCoordinator,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,
+                deepSeekAccountManager = deepSeekAccountManager,
                 clipboardHelper = clipboardHelper,
                 statusBannerBus = statusBannerBus
             ) as T

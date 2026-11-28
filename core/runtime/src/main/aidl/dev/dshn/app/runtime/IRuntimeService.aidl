@@ -27,6 +27,7 @@ interface IRuntimeService {
     String installPluginFromBridge(String spec, boolean enabled);
     String removePluginFromBridge(String name);
     String installPnpmFromBridge();
+    String syncProvidersFromBridge(String providersJson);
 
     void sendPrompt(String requestId, String sessionId, String text);
     void cancelPrompt(String sessionId);

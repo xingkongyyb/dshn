@@ -1,9 +1,12 @@
 package dev.dshn.feature.bridge
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.dshn.app.bridge.AdbIdentitySummary
+import dev.dshn.app.bridge.AdbPairingStage
+import dev.dshn.app.bridge.AdbPairingUiState
 import dev.dshn.app.bridge.BridgeSessionApprovalSnapshot
 import dev.dshn.app.bridge.DeviceBridgeMcpServer
 import dev.dshn.app.bridge.DiscoveredAdbEndpoint
@@ -14,6 +17,8 @@ import dev.dshn.app.bridge.VirtualDisplayController
 import dev.dshn.app.bridge.VirtualDisplayUiState
 import dev.dshn.app.bridge.VirtualFrameSnapshot
 import dev.dshn.app.bridge.WirelessAdbClient
+import dev.dshn.app.bridge.WirelessAdbPairingCoordinator
+import dev.dshn.app.bridge.WirelessAdbPairingService
 import dev.dshn.app.data.AdbTransportMode
 import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.ClipboardHelper
@@ -69,6 +74,7 @@ class DeviceBridgeViewModel(
     val accessibilityConnected: StateFlow<Boolean> = DshnAccessibilityService.connected
     val discoveredAdbEndpoints: StateFlow<List<DiscoveredAdbEndpoint>> = adbClient.endpoints
     val adbScanning: StateFlow<Boolean> = adbClient.scanning
+    val adbPairingState: StateFlow<AdbPairingUiState> = WirelessAdbPairingCoordinator.state
     val rootAuthState: StateFlow<RootAuthState> = rootAuthManager.state
     val virtualDisplayState: StateFlow<VirtualDisplayUiState> = virtualDisplayController.state
     val virtualDisplayFrame: StateFlow<VirtualFrameSnapshot?> = virtualDisplayController.latestFrame
@@ -144,6 +150,76 @@ class DeviceBridgeViewModel(
 
     fun setAdbTransportMode(mode: AdbTransportMode) {
         updateSettings { it.copy(adbTransportMode = mode) }
+    }
+
+    fun startAdbPairingNotificationListener(context: Context) {
+        WirelessAdbPairingCoordinator.attach(adbClient, settingsStore, auditLogger)
+        WirelessAdbPairingService.start(context)
+        statusBannerBus.showLocalized(
+            "已开启无线配对通知监听，请前往 开发者选项 › 无线调试 › 使用配对码配对设备",
+            "Wireless pairing listener started. Open Developer options › Wireless debugging › Pair with pairing code."
+        )
+    }
+
+    fun stopAdbPairingNotificationListener(context: Context) {
+        WirelessAdbPairingService.stop(context)
+        statusBannerBus.showLocalized(
+            "已停止无线配对通知监听",
+            "Stopped wireless pairing notification listener"
+        )
+    }
+
+    fun pairWirelessAdb(host: String, port: Int, pairingCode: String) {
+        val trimmedHost = host.trim()
+        val digits = pairingCode.filter { it.isDigit() }
+        if (trimmedHost.isEmpty() || port !in 1..65535) {
+            statusBannerBus.showLocalized(
+                "配对地址格式不正确，请填写 IP:配对端口",
+                "Invalid pairing address; expected host:port"
+            )
+            return
+        }
+        if (digits.length < 4) {
+            statusBannerBus.showLocalized(
+                "请输入系统显示的 6 位无线调试配对码",
+                "Enter the 6-digit Wireless debugging pairing code"
+            )
+            return
+        }
+        viewModelScope.launch {
+            val res = WirelessAdbPairingCoordinator.pairAndAutoConnect(
+                adbClient = adbClient,
+                settingsStore = settingsStore,
+                auditLogger = auditLogger,
+                host = trimmedHost,
+                port = port,
+                pairingCode = digits
+            )
+            when (res.stage) {
+                AdbPairingStage.PAIRED_AND_CONNECTED -> {
+                    val connectedEp = res.connectedEndpoint.orEmpty()
+                    _adbProbeState.value = AdbProbeUiState(
+                        probing = false,
+                        authorized = true,
+                        endpoint = connectedEp,
+                        summary = res.message,
+                        isError = false
+                    )
+                    statusBannerBus.showLocalized(
+                        "无线 ADB 配对并连接成功：$connectedEp",
+                        "Wireless ADB paired & connected: $connectedEp"
+                    )
+                }
+                AdbPairingStage.PAIRED_ONLY -> {
+                    statusBannerBus.showLocalized(res.message, res.message)
+                }
+                AdbPairingStage.ERROR -> {
+                    statusBannerBus.showLocalized(res.message, res.message)
+                }
+                else -> Unit
+            }
+            refreshAuditEntries()
+        }
     }
 
     fun enableAdbTrialPreset() {

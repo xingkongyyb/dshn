@@ -847,6 +847,43 @@ export function apply(ctx) {
           });
         }
 
+        case "providers.sync": {
+          const providers =
+            params.providers && typeof params.providers === "object" && !Array.isArray(params.providers)
+              ? params.providers
+              : {};
+          const creds = ctx.get("credentials");
+          if (creds && typeof creds.reload === "function") {
+            try {
+              await creds.reload();
+            } catch {}
+          }
+          const hmrEnabled = Boolean(ctx.get("hmr"));
+          const settingsSvc = ctx.get("settings");
+          if (settingsSvc && typeof settingsSvc.replace === "function") {
+            try {
+              await settingsSvc.replace("llm-pi-ai", { providers });
+              return reply({
+                ok: true,
+                liveApplied: hmrEnabled,
+                restartRequired: !hmrEnabled,
+              });
+            } catch (err) {
+              return reply({
+                ok: true,
+                liveApplied: false,
+                restartRequired: true,
+                diagnostic: err?.message ?? String(err),
+              });
+            }
+          }
+          return reply({
+            ok: true,
+            liveApplied: false,
+            restartRequired: true,
+          });
+        }
+
         case "commands.list": {
           const cmds = ctx.get("commands");
           if (!cmds) return reply({ commands: [], unavailable: true });

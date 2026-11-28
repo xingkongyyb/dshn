@@ -249,6 +249,11 @@ class RuntimeController(
         BridgePayloadParsers.parsePluginAction(raw)
     }
 
+    suspend fun syncProvidersFromBridge(providersJson: String): JsonObject = withContext(Dispatchers.IO) {
+        val raw = requireService().syncProvidersFromBridge(providersJson)
+        json.parseToJsonElement(raw).jsonObject
+    }
+
     suspend fun sendPrompt(requestId: String, sessionId: String, text: String) = withContext(Dispatchers.IO) {
         requireService().sendPrompt(requestId, sessionId, text)
     }

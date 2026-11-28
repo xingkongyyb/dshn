@@ -28,6 +28,8 @@ class ChatViewModel(
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
     val hasApiKey: StateFlow<Boolean> = settingsStore.hasApiKey
+    val hasConfiguredThirdPartyProvider: StateFlow<Boolean> = settingsStore.hasConfiguredThirdPartyProvider
+    val hasAnyModelCredential: StateFlow<Boolean> = settingsStore.hasAnyModelCredential
     val runtimeStatus: StateFlow<RuntimeUiStatus> = runtimeSessionCoordinator.runtimeStatus
     val messages: StateFlow<List<UiChatMessage>> = runtimeSessionCoordinator.messages
     val activeSessionId: StateFlow<String?> = runtimeSessionCoordinator.activeSessionId

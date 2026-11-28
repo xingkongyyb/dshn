@@ -8,8 +8,10 @@ import dev.dshn.app.acp.PermissionOption
 import dev.dshn.app.acp.SurfaceHistoryFold
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.BannerAction
+import dev.dshn.app.data.DshContainerConfigSync
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.data.normalizeOpenAiBaseUrl
 import dev.dshn.app.data.resolveIsZhLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -278,6 +280,49 @@ class RuntimeSessionCoordinator(
 
     suspend fun awaitPendingApiKeySave() {
         saveApiKeyJob?.join()
+    }
+
+    /**
+     * Synchronizes DeepSeek Account credentials and Third-Party OpenAI provider configs into the
+     * container, attempts live bridge update when runtime is running, and optionally prompts
+     * restart or auto-starts runtime when stopped.
+     */
+    fun syncModelProvidersAfterEdit(
+        triggerRestartHintIfRunning: Boolean = true,
+        autoStartIfStopped: Boolean = false
+    ) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { settingsStore.ensureContainerConfigSynced() }
+            runCatching { runtimeController.reloadSettings() }
+            if (isRuntimeUsable()) {
+                val providersJson = DshContainerConfigSync.buildPiAiProvidersJson(
+                    providers = settingsStore.current().thirdPartyProviders,
+                    thirdPartyApiKeys = settingsStore.getAllThirdPartyApiKeys()
+                ).toString()
+                val res = runCatching { runtimeController.syncProvidersFromBridge(providersJson) }.getOrNull()
+                val restartRequired = res?.get("restartRequired")?.jsonPrimitive?.booleanOrNull ?: true
+                if (restartRequired && triggerRestartHintIfRunning) {
+                    withContext(Dispatchers.Main) {
+                        banner(
+                            t(
+                                "模型配置已更新，重启运行环境后即可在模型选择器中生效",
+                                "Model provider settings saved. Restart runtime to refresh the model list."
+                            ),
+                            BannerAction.RESTART_RUNTIME
+                        )
+                    }
+                }
+            } else if (autoStartIfStopped &&
+                settingsStore.hasAnyModelCredential.value &&
+                settingsStore.current().onboardingCompleted &&
+                environmentCoordinator.isRootfsReady() &&
+                runtimeStatus.value.state == RuntimeLifecycleState.STOPPED
+            ) {
+                withContext(Dispatchers.Main) {
+                    startRuntimeAndAttach()
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -601,8 +646,14 @@ class RuntimeSessionCoordinator(
     // ------------------------------------------------------------------------------------------
 
     private fun ensurePrerequisites(): Boolean {
-        if (!settingsStore.hasApiKey.value) {
-            banner(t("请先设置 DeepSeek API Key", "Set your DeepSeek API key first"), BannerAction.OPEN_MODEL_SETTINGS)
+        if (!settingsStore.hasAnyModelCredential.value) {
+            banner(
+                t(
+                    "请先登录 DeepSeek 官方账号、设置官方 API Key 或配置第三方模型",
+                    "Sign in to DeepSeek, set an official API key, or configure a third-party provider first"
+                ),
+                BannerAction.OPEN_MODEL_SETTINGS
+            )
             return false
         }
         if (environmentCoordinator.isInstallBusy()) {
@@ -619,7 +670,7 @@ class RuntimeSessionCoordinator(
     fun startRuntimeAfterSetup() {
         scope.launch {
             awaitPendingApiKeySave()
-            if (settingsStore.hasApiKey.value &&
+            if (settingsStore.hasAnyModelCredential.value &&
                 environmentCoordinator.isRootfsReady() &&
                 !isRuntimeUsable() &&
                 runtimeStatus.value.state != RuntimeLifecycleState.STARTING
@@ -1475,6 +1526,8 @@ class RuntimeSessionCoordinator(
         val trimmed = input.trim()
         if (trimmed.isEmpty() || _streaming.value || _activeSessionReadOnly.value) return false
 
+        val hasFastChatApiKey = settingsStore.hasApiKey.value ||
+            settingsStore.firstReadyThirdPartyFastChatConfig() != null
         if (shouldUseFastChatFallback(
                 runtimeState = runtimeStatus.value.state,
                 hasEverAttachedAcpSession = hasEverAttachedAcpSession,
@@ -1483,7 +1536,7 @@ class RuntimeSessionCoordinator(
                 sessionTransitionInProgress = sessionTransitionInProgress,
                 isEnvInstallBusy = environmentCoordinator.isInstallBusy(),
                 isRootfsReady = environmentCoordinator.isRootfsReady(),
-                hasApiKey = settingsStore.hasApiKey.value,
+                hasApiKey = hasFastChatApiKey,
                 nativeCoreAvailable = DshnNativeCore.isAvailable,
                 trimmedInput = trimmed
             )
@@ -1719,10 +1772,19 @@ class RuntimeSessionCoordinator(
         appendMessage(UiChatMessage(assistantId, "assistant", isStreaming = true))
 
         val settings = settingsStore.current()
-        val baseUrl = settings.deepseekBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null }
-            ?: "https://api.deepseek.com"
+        val thirdPartyFallback = if (!settingsStore.hasApiKey.value) {
+            settingsStore.firstReadyThirdPartyFastChatConfig()
+        } else {
+            null
+        }
+        val baseUrl = if (thirdPartyFallback != null) {
+            normalizeOpenAiBaseUrl(thirdPartyFallback.first.baseUrl)
+        } else {
+            settings.deepseekBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null }
+                ?: "https://api.deepseek.com"
+        }
         val endpointUrl = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
-        val model = resolveDirectApiModel(settings)
+        val model = thirdPartyFallback?.third?.id ?: resolveDirectApiModel(settings)
 
         val payloadJson = buildJsonObject {
             put("model", model)
@@ -1739,7 +1801,8 @@ class RuntimeSessionCoordinator(
         }.toString()
 
         scope.launch(Dispatchers.IO) {
-            val apiKey = runCatching { settingsStore.getApiKey() }.getOrNull().orEmpty()
+            val apiKey = thirdPartyFallback?.second
+                ?: runCatching { settingsStore.getApiKey() }.getOrNull().orEmpty()
             if (apiKey.isBlank()) {
                 withContext(Dispatchers.Main.immediate) {
                     fastChatActive = false

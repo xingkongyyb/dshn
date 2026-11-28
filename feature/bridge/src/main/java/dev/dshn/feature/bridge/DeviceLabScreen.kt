@@ -1,6 +1,11 @@
 package dev.dshn.feature.bridge
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,12 +44,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.bridge.AdbPairingStage
 import dev.dshn.app.bridge.RootAuthStatus
+import dev.dshn.app.bridge.WirelessAdbClient
 import dev.dshn.app.data.AdbTransportMode
 import dev.dshn.app.security.AdbArgvPolicy
 import dev.dshn.app.security.RootCommandPolicy
@@ -55,6 +64,8 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.hasNotificationPermission
+import dev.dshn.core.ui.openDeveloperOptions
 import dev.dshn.core.ui.tr
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -69,11 +80,13 @@ fun DeviceLabScreen(
     vm: DeviceBridgeViewModel,
     onBack: () -> Unit
 ) {
+    val ctx = LocalContext.current
     val semantic = LocalDshnColors.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val accConnected by vm.accessibilityConnected.collectAsStateWithLifecycle()
     val adbEndpoints by vm.discoveredAdbEndpoints.collectAsStateWithLifecycle()
     val adbScanning by vm.adbScanning.collectAsStateWithLifecycle()
+    val adbPairing by vm.adbPairingState.collectAsStateWithLifecycle()
     val adbIdentity by vm.adbIdentity.collectAsStateWithLifecycle()
     val adbProbe by vm.adbProbeState.collectAsStateWithLifecycle()
     val rootAuth by vm.rootAuthState.collectAsStateWithLifecycle()
@@ -91,8 +104,26 @@ fun DeviceLabScreen(
     var endpointDraft by remember(settings.lastAdbEndpoint) {
         mutableStateOf(settings.lastAdbEndpoint ?: "127.0.0.1:5555")
     }
+    var pairingEndpointDraft by remember { mutableStateOf("") }
+    var pairingCodeDraft by remember { mutableStateOf("") }
     var customArgvDraft by remember { mutableStateOf("getprop ro.build.version.release") }
     var customRootArgvDraft by remember { mutableStateOf("id") }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) vm.startAdbPairingNotificationListener(ctx)
+    }
+
+    LaunchedEffect(adbPairing.pairingHost, adbPairing.pairingPort) {
+        val h = adbPairing.pairingHost
+        if (!h.isNullOrBlank() && adbPairing.pairingPort in 1..65535) {
+            pairingEndpointDraft = "$h:${adbPairing.pairingPort}"
+        }
+    }
+    LaunchedEffect(adbPairing.connectedEndpoint) {
+        adbPairing.connectedEndpoint?.takeIf { it.isNotBlank() }?.let { endpointDraft = it }
+    }
 
     val parsedCustomArgv = remember(customArgvDraft) {
         customArgvDraft.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -313,20 +344,102 @@ fun DeviceLabScreen(
             }
 
             item {
+                val pairingBusy = adbPairing.stage == AdbPairingStage.PAIRING || adbPairing.stage == AdbPairingStage.CONNECTING
                 DshnSectionCard(
-                    title = "2. 电脑 ADB 直连授权（无需无线配对码）",
-                    subtitle = "由电脑执行 adb tcpip 5555 打开本机 TCP 端口，手机端弹出密钥授权后点允许即可",
+                    title = "2. 无线 ADB 自主配对（免电脑）与连接授权",
+                    subtitle = "支持通知栏直接输入 6 位无线调试配对码（Android 11+ 免电脑），或使用电脑 adb tcpip 5555 直连",
                     icon = Icons.Default.Usb,
                     trailing = {
                         StatusPill(
-                            text = if (adbProbe.authorized) "已授权" else "待连接",
-                            tone = if (adbProbe.authorized) PillTone.SUCCESS else PillTone.WARNING,
+                            text = if (adbProbe.authorized || adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED) "已授权" else "待连接",
+                            tone = if (adbProbe.authorized || adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED) PillTone.SUCCESS else PillTone.WARNING,
                             showDot = true
                         )
                     }
                 ) {
+                    Text("方案 A · 免电脑本机无线配对（Android 11+ 推荐）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (adbPairing.serviceRunning) {
+                            OutlinedButton(onClick = { vm.stopAdbPairingNotificationListener(ctx) }) {
+                                Text("停止配对通知监听")
+                            }
+                        } else {
+                            Button(onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(ctx)) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    vm.startAdbPairingNotificationListener(ctx)
+                                }
+                            }) {
+                                Text("开启配对通知监听")
+                            }
+                        }
+                        OutlinedButton(onClick = { openDeveloperOptions(ctx) }) {
+                            Text("打开开发者选项")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = pairingEndpointDraft,
+                            onValueChange = { pairingEndpointDraft = it },
+                            label = { Text("IP:配对端口") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.25f)
+                        )
+                        OutlinedTextField(
+                            value = pairingCodeDraft,
+                            onValueChange = { s -> pairingCodeDraft = s.filter { it.isDigit() }.take(8) },
+                            label = { Text("6位配对码") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    Button(
+                        enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
+                        onClick = {
+                            val (h, p) = parseHostPort(pairingEndpointDraft)
+                            vm.pairWirelessAdb(h, p, pairingCodeDraft)
+                        }
+                    ) {
+                        Text(if (pairingBusy) "正在配对并自动连接…" else "执行无线配对并自动连接")
+                    }
+
+                    if (adbPairing.message.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = when {
+                                adbPairing.isError -> MaterialTheme.colorScheme.errorContainer
+                                adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED -> semantic.successContainer
+                                else -> semantic.subtleBg
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                adbPairing.message,
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    adbPairing.isError -> MaterialTheme.colorScheme.onErrorContainer
+                                    adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED -> semantic.onSuccessContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = semantic.cardBorder)
+
                     CopyableCodeBox(
-                        label = "步骤 A · 电脑终端执行（USB 已连接状态下）",
+                        label = "方案 B · 电脑终端执行（USB 已连接状态下）",
                         text = "adb tcpip 5555",
                         onCopy = { vm.copyToClipboard("adb tcpip command", "adb tcpip 5555") }
                     )
@@ -381,9 +494,21 @@ fun DeviceLabScreen(
                             label = { Text("127.0.0.1:5555 (本机 tcpip)") }
                         )
                         for (ep in adbEndpoints) {
+                            val isPairingEp = ep.serviceType == WirelessAdbClient.SERVICE_PAIRING
                             AssistChip(
-                                onClick = { endpointDraft = "${ep.host}:${ep.port}" },
-                                label = { Text("${ep.serviceName} · ${ep.host}:${ep.port}") }
+                                onClick = {
+                                    if (isPairingEp) {
+                                        pairingEndpointDraft = "${ep.host}:${ep.port}"
+                                    } else {
+                                        endpointDraft = "${ep.host}:${ep.port}"
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        (if (isPairingEp) "[配对] " else "[调试] ") +
+                                            "${ep.serviceName} · ${ep.host}:${ep.port}"
+                                    )
+                                }
                             )
                         }
                     }

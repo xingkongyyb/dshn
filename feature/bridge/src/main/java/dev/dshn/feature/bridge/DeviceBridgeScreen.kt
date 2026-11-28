@@ -1,7 +1,10 @@
 package dev.dshn.feature.bridge
 
+import android.Manifest
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,8 +65,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.bridge.AdbPairingStage
 import dev.dshn.app.bridge.RootAuthStatus
+import dev.dshn.app.bridge.WirelessAdbClient
 import dev.dshn.app.data.VirtualDisplayResolutionPreset
 import dev.dshn.app.security.RootPolicyMode
 import dev.dshn.core.ui.ConfirmDialog
@@ -75,8 +82,10 @@ import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.SwitchRow
+import dev.dshn.core.ui.hasNotificationPermission
 import dev.dshn.core.ui.openAccessibilitySettings
 import dev.dshn.core.ui.openAppDetails
+import dev.dshn.core.ui.openDeveloperOptions
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,6 +103,7 @@ fun DeviceBridgeScreen(
     val accConnected by vm.accessibilityConnected.collectAsStateWithLifecycle()
     val endpoints by vm.discoveredAdbEndpoints.collectAsStateWithLifecycle()
     val scanning by vm.adbScanning.collectAsStateWithLifecycle()
+    val pairing by vm.adbPairingState.collectAsStateWithLifecycle()
     val probe by vm.adbProbeState.collectAsStateWithLifecycle()
     val rootAuth by vm.rootAuthState.collectAsStateWithLifecycle()
     val rootAuthorizing by vm.rootAuthorizing.collectAsStateWithLifecycle()
@@ -116,9 +126,33 @@ fun DeviceBridgeScreen(
     var confirmCustomRoot by remember { mutableStateOf(false) }
     var confirmClearAudit by remember { mutableStateOf(false) }
     var endpointDraft by remember(settings.lastAdbEndpoint) { mutableStateOf(settings.lastAdbEndpoint ?: "127.0.0.1:5555") }
+    var pairingEndpointDraft by remember { mutableStateOf("") }
+    var pairingCodeDraft by remember { mutableStateOf("") }
+    var showManualPairing by remember { mutableStateOf(false) }
     var suDraft by remember(settings.customSuBinaryPath) { mutableStateOf(settings.customSuBinaryPath.orEmpty()) }
     var vdPkgDraft by remember { mutableStateOf("com.android.settings") }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.startAdbPairingNotificationListener(ctx)
+        }
+    }
+
+    LaunchedEffect(pairing.pairingHost, pairing.pairingPort) {
+        val host = pairing.pairingHost
+        if (!host.isNullOrBlank() && pairing.pairingPort in 1..65535) {
+            pairingEndpointDraft = "$host:${pairing.pairingPort}"
+        }
+    }
+    LaunchedEffect(pairing.connectedEndpoint) {
+        val ep = pairing.connectedEndpoint
+        if (!ep.isNullOrBlank()) {
+            endpointDraft = ep
+        }
+    }
 
     val master = settings.bridgeEnabled
     val anyOn = master || settings.allowAccessibilityRead || settings.allowAccessibilityControl ||
@@ -444,32 +478,169 @@ fun DeviceBridgeScreen(
                 }
             }
             item {
+                val pairingEndpoints = endpoints.filter { it.serviceType == WirelessAdbClient.SERVICE_PAIRING }
+                val connectEndpoints = endpoints.filter { it.serviceType != WirelessAdbClient.SERVICE_PAIRING }
+                val pairingBusy = pairing.stage == AdbPairingStage.PAIRING || pairing.stage == AdbPairingStage.CONNECTING
+                val pairingTone = when (pairing.stage) {
+                    AdbPairingStage.PAIRED_AND_CONNECTED -> PillTone.SUCCESS
+                    AdbPairingStage.PAIRED_ONLY -> PillTone.INFO
+                    AdbPairingStage.SEARCHING,
+                    AdbPairingStage.PAIRING_SERVICE_FOUND,
+                    AdbPairingStage.PAIRING,
+                    AdbPairingStage.CONNECTING -> PillTone.INFO
+                    AdbPairingStage.ERROR -> PillTone.ERROR
+                    AdbPairingStage.IDLE -> PillTone.NEUTRAL
+                }
+                val pairingBadge = when (pairing.stage) {
+                    AdbPairingStage.SEARCHING -> tr("监听中", "Listening")
+                    AdbPairingStage.PAIRING_SERVICE_FOUND -> tr("已发现配对端口", "Port found")
+                    AdbPairingStage.PAIRING -> tr("配对中…", "Pairing…")
+                    AdbPairingStage.CONNECTING -> tr("自动连接中…", "Connecting…")
+                    AdbPairingStage.PAIRED_AND_CONNECTED -> tr("已配对并连接", "Paired & Ready")
+                    AdbPairingStage.PAIRED_ONLY -> tr("已配对", "Paired")
+                    AdbPairingStage.ERROR -> tr("配对失败", "Failed")
+                    AdbPairingStage.IDLE -> if (probe.authorized) tr("已连接", "Connected") else tr("未配对", "Ready")
+                }
+
                 SettingsGroup(
-                    tr("无线 ADB", "Wireless ADB"),
+                    tr("无线 ADB（免电脑自主配对）", "Wireless ADB (PC-free pairing)"),
                     footer = tr(
-                        "最简单的方式：电脑执行 adb tcpip 5555，然后在这里连接 127.0.0.1:5555，手机弹出授权时点允许。",
-                        "Easiest: run `adb tcpip 5555` on a computer, then connect to 127.0.0.1:5555 here and accept the prompt."
+                        "无电脑方案：点「开启配对通知监听」→ 打开「开发者选项 › 无线调试 › 使用配对码配对设备」→ 保持弹窗不关闭，下拉通知栏输入 6 位配对码即可自动配对并连接。也可继续使用电脑 adb tcpip 5555 连接 127.0.0.1:5555。",
+                        "PC-free: tap \"Start pairing listener\" → open Developer options › Wireless debugging › Pair with pairing code → pull down the notification shade and enter the 6-digit code. PC `adb tcpip 5555` also remains supported."
                     )
                 ) {
                     SettingsRow(
                         title = when {
-                            probe.authorized -> tr("已连接", "Connected")
-                            !settings.lastAdbEndpoint.isNullOrBlank() -> tr("上次连接：", "Last: ") + settings.lastAdbEndpoint
-                            else -> tr("尚未连接", "Not connected")
+                            probe.authorized || pairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED ->
+                                tr("已配对并连接", "Paired & connected")
+                            !settings.lastAdbEndpoint.isNullOrBlank() ->
+                                tr("上次连接：", "Last: ") + settings.lastAdbEndpoint
+                            else -> tr("尚未连接无线 ADB", "Wireless ADB not connected")
                         },
-                        subtitle = probe.summary.takeIf { it.isNotBlank() },
+                        subtitle = pairing.message.takeIf { it.isNotBlank() }
+                            ?: probe.summary.takeIf { it.isNotBlank() }
+                            ?: tr("支持 Android 11+ 本机自主无线调试配对，无需连接电脑", "Supports on-device Android 11+ Wireless debugging pairing without a PC"),
                         icon = Icons.Rounded.Cable,
-                        iconTint = if (probe.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        iconTint = if (probe.isError || pairing.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         showChevron = false,
-                        trailing = { if (probe.probing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+                        trailing = {
+                            if (probe.probing || pairingBusy) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                StatusPill(pairingBadge, pairingTone, showDot = true)
+                            }
+                        }
                     )
-                    Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (pairing.serviceRunning) {
+                                OutlinedButton(
+                                    onClick = { vm.stopAdbPairingNotificationListener(ctx) },
+                                    modifier = Modifier.testTag("bridge_adb_stop_pairing_listener")
+                                ) { Text(tr("停止配对监听", "Stop listener")) }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(ctx)) {
+                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            vm.startAdbPairingNotificationListener(ctx)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("bridge_adb_start_pairing_listener")
+                                ) { Text(tr("开启配对通知监听", "Start pairing listener")) }
+                            }
+                            FilledTonalButton(
+                                onClick = { openDeveloperOptions(ctx) },
+                                modifier = Modifier.testTag("bridge_open_dev_options")
+                            ) { Text(tr("打开开发者选项", "Developer options")) }
+                            TextButton(onClick = { showManualPairing = !showManualPairing }) {
+                                Text(if (showManualPairing) tr("收起手动配对", "Hide manual") else tr("分屏手动配对", "Manual pair"))
+                            }
+                        }
+
+                        if (showManualPairing || pairingEndpoints.isNotEmpty()) {
+                            SettingsDivider()
+                            Text(
+                                tr("分屏 / 手动配对（输入配对端口与 6 位配对码）", "Split-screen / manual pairing"),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            if (pairingEndpoints.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    for (ep in pairingEndpoints) {
+                                        FilterChip(
+                                            selected = pairingEndpointDraft == "${ep.host}:${ep.port}",
+                                            onClick = { pairingEndpointDraft = "${ep.host}:${ep.port}" },
+                                            label = { Text(tr("配对端口 ", "Pair ") + "${ep.host}:${ep.port}") }
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = pairingEndpointDraft,
+                                    onValueChange = { pairingEndpointDraft = it },
+                                    singleLine = true,
+                                    label = { Text(tr("IP:配对端口", "IP:pairing port")) },
+                                    placeholder = { Text("192.168.1.x:37xxx") },
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .testTag("bridge_adb_pair_endpoint_input")
+                                )
+                                OutlinedTextField(
+                                    value = pairingCodeDraft,
+                                    onValueChange = { s -> pairingCodeDraft = s.filter { it.isDigit() }.take(8) },
+                                    singleLine = true,
+                                    label = { Text(tr("6位配对码", "6-digit code")) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .testTag("bridge_adb_pair_code_input")
+                                )
+                            }
+                            Button(
+                                enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
+                                onClick = {
+                                    val (h, p) = parseHostPort(pairingEndpointDraft)
+                                    vm.pairWirelessAdb(h, p, pairingCodeDraft)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("bridge_adb_pair_submit_button")
+                            ) {
+                                if (pairingBusy) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tr("配对并自动连接中…", "Pairing & connecting…"))
+                                } else {
+                                    Text(tr("配对并自动连接", "Pair & auto-connect"))
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = endpointDraft,
                                 onValueChange = { endpointDraft = it },
                                 singleLine = true,
-                                label = { Text(tr("地址:端口", "host:port")) },
+                                label = { Text(tr("调试端口 地址:端口", "Connect host:port")) },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -487,7 +658,7 @@ fun DeviceBridgeScreen(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                tr("局域网发现（${endpoints.size}）", "Discovered (${endpoints.size})"),
+                                tr("已发现无线调试端口（${connectEndpoints.size}）", "Discovered debug ports (${connectEndpoints.size})"),
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.weight(1f)
                             )
@@ -499,7 +670,7 @@ fun DeviceBridgeScreen(
                                 Text(if (scanning) tr("停止扫描", "Stop") else tr("扫描", "Scan"))
                             }
                         }
-                        for (ep in endpoints) {
+                        for (ep in connectEndpoints) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()

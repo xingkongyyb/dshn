@@ -9,11 +9,13 @@ import dev.dshn.app.bridge.HostRootShellSession
 import dev.dshn.app.bridge.RootAuthManager
 import dev.dshn.app.bridge.VirtualDisplayController
 import dev.dshn.app.bridge.WirelessAdbClient
+import dev.dshn.app.bridge.WirelessAdbPairingCoordinator
 import dev.dshn.app.data.AndroidClipboardHelper
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.ContainerLauncher
+import dev.dshn.app.runtime.DeepSeekAccountManager
 import dev.dshn.app.runtime.EnvManager
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.RuntimeController
@@ -50,6 +52,10 @@ class AppContainer(application: Application) {
     val confirmationBroker: ConfirmationBroker = ConfirmationBroker(application)
     val statusBannerBus: StatusBannerBus = StatusBannerBus(settingsStore)
     val clipboardHelper: ClipboardHelper = AndroidClipboardHelper(application, statusBannerBus)
+    val deepSeekAccountManager: DeepSeekAccountManager = DeepSeekAccountManager(
+        settingsStore = settingsStore,
+        statusBannerBus = statusBannerBus
+    )
 
     val virtualDisplayController: VirtualDisplayController = VirtualDisplayController(
         context = application,
@@ -100,7 +106,7 @@ class AppContainer(application: Application) {
     fun resolveInitialSetupRequired(): Boolean {
         val (needSetup, markDone) = shouldRequireInitialSetup(
             settings = settingsStore.current(),
-            hasApiKey = settingsStore.hasApiKey.value,
+            hasApiKey = settingsStore.hasAnyModelCredential.value,
             rootfsReady = envManager.isRootfsReady()
         )
         if (markDone) {
@@ -120,6 +126,7 @@ class AppContainer(application: Application) {
         settingsStore = settingsStore,
         environmentCoordinator = environmentCoordinator,
         runtimeSessionCoordinator = runtimeSessionCoordinator,
+        deepSeekAccountManager = deepSeekAccountManager,
         clipboardHelper = clipboardHelper,
         statusBannerBus = statusBannerBus
     )
@@ -156,6 +163,7 @@ class AppContainer(application: Application) {
         settingsStore = settingsStore,
         runtimeSessionCoordinator = runtimeSessionCoordinator,
         environmentCoordinator = environmentCoordinator,
+        deepSeekAccountManager = deepSeekAccountManager,
         rootAuthManager = rootAuthManager,
         auditLogger = auditLogger,
         clipboardHelper = clipboardHelper,
@@ -175,11 +183,13 @@ class AppContainer(application: Application) {
     )
 
     init {
+        WirelessAdbPairingCoordinator.attach(adbClient, settingsStore, auditLogger)
         val initialSetupRequired = resolveInitialSetupRequired()
 
         runtimeController.bind()
 
         appScope.launch(Dispatchers.IO) {
+            runCatching { settingsStore.ensureContainerConfigSynced() }
             runCatching { deviceBridgeServer.start() }
             runCatching { rootAuthManager.probeEnvironment(settingsStore.current().customSuBinaryPath) }
             runtimeSessionCoordinator.refreshApiKeyMaskSync()

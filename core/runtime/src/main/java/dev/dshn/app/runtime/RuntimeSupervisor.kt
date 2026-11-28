@@ -203,20 +203,30 @@ class RuntimeSupervisor(
             return
         }
 
-        settingsStore.ensureContainerApiKeySynced()
+        settingsStore.ensureContainerConfigSynced()
         val settings = settingsStore.current()
         if (bridgeSockFile.exists()) runCatching { bridgeSockFile.delete() }
+
+        val providerPatchFile = File(launcher.rootfs, "root/.dsh/dshn-providers.patch.yml")
+        val dshArgs = buildList {
+            add("--profile"); add("acp")
+            add("--patch"); add("/opt/dshn/dshn-bridge.patch.yml")
+            if (providerPatchFile.isFile) {
+                add("--patch"); add("/root/.dsh/dshn-providers.patch.yml")
+            }
+        }
+        val thirdPartyEnv = settingsStore.getActiveThirdPartyEnvVars()
 
         val proc = try {
             launcher.start(
                 "/opt/node24/bin/dsh",
-                "--profile", "acp",
-                "--patch", "/opt/dshn/dshn-bridge.patch.yml",
+                *dshArgs.toTypedArray(),
                 permissionMode = settings.permissionMode.envValue,
                 extraWorkspaceBind = settings.extraWorkspaceBindHostPath,
                 deepseekBaseUrl = settings.deepseekBaseUrl,
                 deepseekSearchBaseUrl = settings.deepseekSearchBaseUrl,
-                webSearchProvider = settings.webSearchProvider
+                webSearchProvider = settings.webSearchProvider,
+                extraEnv = thirdPartyEnv
             )
         } catch (t: Throwable) {
             updateState(RuntimeLifecycleState.ERROR, "Failed to spawn dsh container: ${t.message}")
@@ -666,6 +676,11 @@ class RuntimeSupervisor(
         return res.toString()
     }
 
+    suspend fun syncProvidersFromBridge(providersJson: String): String {
+        val res = bridgeClient.syncProvidersJson(providersJson)
+        return res.toString()
+    }
+
     suspend fun replyQuestion(requestId: String, answersJson: String, cancelled: Boolean) {
         val answers = if (cancelled || answersJson.isBlank()) {
             emptyList()
@@ -709,7 +724,7 @@ class RuntimeSupervisor(
     }
 
     fun reloadSettings() {
-        settingsStore.ensureContainerApiKeySynced()
+        settingsStore.ensureContainerConfigSynced()
     }
 
     private fun requireHealthyClient(): AcpClient {

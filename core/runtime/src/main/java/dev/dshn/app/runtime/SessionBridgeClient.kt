@@ -299,6 +299,16 @@ class SessionBridgeClient(
     suspend fun installPnpmJson(): JsonObject =
         call("plugins.installPnpm", buildJsonObject {}, timeoutMs = 180_000)
 
+    suspend fun syncProvidersJson(providersJson: String): JsonObject {
+        val providersObj = runCatching { json.parseToJsonElement(providersJson).jsonObject }
+            .getOrDefault(buildJsonObject {})
+        return call(
+            "providers.sync",
+            buildJsonObject { put("providers", providersObj) },
+            timeoutMs = 15_000
+        )
+    }
+
     suspend fun call(
         method: String,
         params: JsonObject,

@@ -329,13 +329,15 @@ class EnvManager(
                 "Staged rootfs missing @deepseek-ai/dsh"
             }
 
-            // Preserve existing user ~/.dsh state (sessions + api_key) if reinstalling over an existing rootfs
+            // Preserve existing user ~/.dsh state (sessions + api_key + credentials + providers patch)
             if (dshStateDir.exists() && dshStateDir.isDirectory) {
                 val stagedDsh = File(staging, "root/.dsh")
                 copyDirectoryPreservingAll(dshStateDir, stagedDsh)
-                val stagedKey = File(stagedDsh, "api_key")
-                if (stagedKey.exists()) {
-                    posixOps.chmod(stagedKey, 0x180) // 0600
+                for (secretName in listOf("api_key", ".credentials.yaml", "dshn-providers.patch.yml")) {
+                    val stagedSecret = File(stagedDsh, secretName)
+                    if (stagedSecret.exists()) {
+                        posixOps.chmod(stagedSecret, 0x180) // 0600
+                    }
                 }
             }
 
@@ -635,19 +637,22 @@ class EnvManager(
         val meta = json.decodeFromString<EnvSnapshotInfo>(File(snapDir, "snapshot.meta.json").readText(Charsets.UTF_8))
         validateSnapshotCompatibility(snapData)
 
-        // Preserve existing api_key on live root/.dsh during restore
-        val apiKeyFile = File(dshStateDir, "api_key")
-        val preservedApiKey = if (apiKeyFile.exists()) apiKeyFile.readBytes() else null
+        // Preserve existing api_key, .credentials.yaml, and dshn-providers.patch.yml on live root/.dsh during restore
+        val preservedSecretFiles = listOf("api_key", ".credentials.yaml", "dshn-providers.patch.yml")
+            .mapNotNull { name ->
+                val f = File(dshStateDir, name)
+                if (f.exists()) name to f.readBytes() else null
+            }
 
         val stagedRestore = File(rootfs, "root/.dsh.restore-${System.currentTimeMillis()}")
         val backupDir = File(rootfs, "root/.dsh.bak-${System.currentTimeMillis()}")
         if (stagedRestore.exists()) stagedRestore.deleteRecursively()
         copyDirectoryExcludingSecrets(snapData, stagedRestore)
-        if (preservedApiKey != null) {
-            val restoredKey = File(stagedRestore, "api_key")
-            writeFsyncAtomic(restoredKey, preservedApiKey)
-            restoredKey.setReadable(false, false); restoredKey.setReadable(true, true)
-            restoredKey.setWritable(false, false); restoredKey.setWritable(true, true)
+        for ((name, bytes) in preservedSecretFiles) {
+            val restored = File(stagedRestore, name)
+            writeFsyncAtomic(restored, bytes)
+            restored.setReadable(false, false); restored.setReadable(true, true)
+            restored.setWritable(false, false); restored.setWritable(true, true)
         }
 
         val currentManifest = loadManifest()
@@ -879,7 +884,7 @@ class EnvManager(
         dst.mkdirs()
         val children = src.listFiles() ?: return
         for (child in children) {
-            if (child.name == "api_key" || child.name.endsWith(".lock")) continue
+            if (child.name == "api_key" || child.name == ".credentials.yaml" || child.name.endsWith(".lock")) continue
             val target = File(dst, child.name)
             if (child.isDirectory) {
                 copyDirectoryExcludingSecrets(child, target)

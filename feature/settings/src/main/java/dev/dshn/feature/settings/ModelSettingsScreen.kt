@@ -3,6 +3,8 @@ package dev.dshn.feature.settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,9 +13,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,51 +43,210 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.DeepSeekAccountSignInPhase
 import dev.dshn.core.ui.ApiKeyField
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.DEEPSEEK_API_KEYS_URL
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
+import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.openUrl
 import dev.dshn.core.ui.tr
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelSettingsScreen(
     vm: SettingsViewModel,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val isZh = LocalIsZh.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val hasApiKey by vm.hasApiKey.collectAsStateWithLifecycle()
     val masked by vm.apiKeyMasked.collectAsStateWithLifecycle()
+    val accountState by vm.deepSeekAccountState.collectAsStateWithLifecycle()
+    val thirdPartyKeyMasks by vm.thirdPartyKeyMasks.collectAsStateWithLifecycle()
+    val thirdPartyFetchStates by vm.thirdPartyFetchStates.collectAsStateWithLifecycle()
+
     var draft by rememberSaveable { mutableStateOf("") }
     var savingKey by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
     var baseUrl by remember(settings.deepseekBaseUrl) { mutableStateOf(settings.deepseekBaseUrl.orEmpty()) }
     var searchUrl by remember(settings.deepseekSearchBaseUrl) { mutableStateOf(settings.deepseekSearchBaseUrl.orEmpty()) }
     var provider by remember(settings.webSearchProvider) { mutableStateOf(settings.webSearchProvider) }
 
     LaunchedEffect(Unit) {
-        vm.onModelSettingsEntered()
+        vm.onModelSettingsEntered(isZh = isZh)
     }
 
     SecondaryScaffold(title = tr("模型与 API Key", "Model & API key"), onBack = onBack) { inner ->
         SettingsList(inner) {
+            // 1. DeepSeek Official Open Platform Account Login
+            item {
+                val accountTone = when {
+                    accountState.signedIn -> PillTone.SUCCESS
+                    accountState.signingIn -> PillTone.INFO
+                    !accountState.error.isNullOrBlank() -> PillTone.ERROR
+                    else -> PillTone.NEUTRAL
+                }
+                val accountPill = when {
+                    accountState.signedIn -> tr("已登录", "Signed in")
+                    accountState.phase == DeepSeekAccountSignInPhase.STARTING -> tr("初始化中…", "Starting…")
+                    accountState.phase == DeepSeekAccountSignInPhase.WAITING_BROWSER -> tr("等待浏览器授权…", "Waiting…")
+                    accountState.phase == DeepSeekAccountSignInPhase.EXCHANGING -> tr("换取凭证中…", "Signing in…")
+                    else -> tr("未登录", "Signed out")
+                }
+                SettingsGroup(
+                    tr("DeepSeek 官方账号登录", "DeepSeek official account"),
+                    footer = tr(
+                        "使用 DeepSeek 开放平台账号（platform.deepseek.com）OAuth 登录，免手动创建 API Key 即可直接调用官方 DeepSeek 模型，登录凭证仅加密保存在本机。",
+                        "Sign in with your DeepSeek Open Platform account (platform.deepseek.com) via OAuth to call official DeepSeek models directly without creating an API key."
+                    )
+                ) {
+                    val profileTitle = when {
+                        accountState.signedIn -> accountState.profile?.displayName
+                            ?: accountState.profile?.contact
+                            ?: tr("DeepSeek 开放平台账号", "DeepSeek Open Platform account")
+                        else -> tr("尚未登录官方账号", "Not signed in")
+                    }
+                    val profileSub = when {
+                        accountState.signedIn -> buildString {
+                            accountState.profile?.contact?.takeIf { it != profileTitle }?.let { append(it) }
+                            val walletsText = buildList {
+                                for (w in accountState.normalWallets) {
+                                    add("${tr("余额", "Balance")} ${formatWalletAmount(w.currency, w.balance)}")
+                                }
+                                for (w in accountState.bonusWallets) {
+                                    add("${tr("赠金", "Bonus")} ${formatWalletAmount(w.currency, w.balance)}")
+                                }
+                            }.joinToString(" · ")
+                            if (walletsText.isNotEmpty()) {
+                                if (isNotEmpty()) append("\n")
+                                append(walletsText)
+                            } else if (isEmpty()) {
+                                append(tr("可直接调用 DeepSeek 官方模型", "Ready to call official DeepSeek models"))
+                            }
+                        }
+                        accountState.signingIn -> tr(
+                            "请在浏览器完成登录并点击确认授权，授权成功后会自动返回 DSHN。",
+                            "Finish signing in and approving in your browser; you will return to DSHN automatically."
+                        )
+                        else -> tr(
+                            "点击下方按钮通过浏览器安全登录，凭证自动同步给 DSH",
+                            "Sign in securely via browser; credentials sync to DSH automatically"
+                        )
+                    }
+                    SettingsRow(
+                        title = profileTitle,
+                        subtitle = profileSub,
+                        icon = Icons.Rounded.AccountCircle,
+                        iconTint = if (accountState.signedIn) LocalDshnColors.current.success else MaterialTheme.colorScheme.primary,
+                        showChevron = false,
+                        trailing = {
+                            if (accountState.signingIn || accountState.loadingDetails) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                StatusPill(accountPill, accountTone, showDot = true)
+                            }
+                        }
+                    )
+                    Column(
+                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!accountState.error.isNullOrBlank()) {
+                            InfoBanner(
+                                text = accountState.error.orEmpty(),
+                                tone = PillTone.ERROR
+                            )
+                        }
+                        if (accountState.signedIn) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    enabled = !accountState.loadingDetails,
+                                    onClick = { vm.refreshDeepSeekAccountDetails(isZh = isZh) }
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("刷新余额", "Refresh"))
+                                }
+                                OutlinedButton(onClick = { openUrl(ctx, accountState.usageUrl) }) {
+                                    Text(tr("用量", "Usage"))
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                                OutlinedButton(onClick = { openUrl(ctx, accountState.topUpUrl) }) {
+                                    Text(tr("充值", "Top up"))
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = { confirmSignOut = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.testTag("settings_deepseek_signout_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("退出登录", "Sign out"))
+                                }
+                            }
+                        } else if (accountState.signingIn) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                accountState.authorizeUrl?.let { url ->
+                                    FilledTonalButton(onClick = { openUrl(ctx, url) }) {
+                                        Text(tr("重新打开授权页", "Open auth page"))
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                OutlinedButton(onClick = { vm.cancelDeepSeekAccountSignIn() }) {
+                                    Text(tr("取消登录", "Cancel"))
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    vm.startDeepSeekAccountSignIn(isZh = isZh) { authUrl ->
+                                        openUrl(ctx, authUrl)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_deepseek_signin_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(tr("登录 DeepSeek 开放平台账号", "Sign in with DeepSeek account"))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. DeepSeek Official API Key (UNCHANGED)
             item {
                 SettingsGroup(
-                    tr("DeepSeek API Key", "DeepSeek API key"),
+                    tr("DeepSeek 官方 API Key", "DeepSeek official API key"),
                     footer = tr(
-                        "Key 用 AndroidKeyStore 加密保存。为了让 DSH 使用，容器内会保留一份仅本应用可读的副本。建议使用专门的低额度 Key。",
-                        "Encrypted with AndroidKeyStore. A copy readable only by this app is kept in the container for DSH. Prefer a dedicated low-limit key."
+                        "DeepSeek 官方 API Key 逻辑保持不变，用 AndroidKeyStore 加密保存。与下方第三方 API Key 完全分离。",
+                        "Official DeepSeek API key (unchanged), encrypted with AndroidKeyStore and kept separate from third-party API keys."
                     )
                 ) {
                     SettingsRow(
                         title = if (hasApiKey) tr("已设置", "Configured") else tr("未设置", "Not set"),
-                        subtitle = masked ?: if (hasApiKey) "sk-••••••••" else tr("输入 Key 后才能开始对话", "Required before chatting"),
+                        subtitle = masked ?: if (hasApiKey) "sk-••••••••" else tr("可选：填写官方 API Key 或使用上方账号登录", "Optional if signed in above or using a third-party provider"),
                         icon = Icons.Rounded.Key,
                         iconTint = if (hasApiKey) LocalDshnColors.current.success else LocalDshnColors.current.warning,
                         showChevron = false
@@ -121,16 +289,47 @@ fun ModelSettingsScreen(
                     }
                 }
             }
+
+            // 3. Third-Party OpenAI-Compatible API Keys & Manual Model Fetching
+            item {
+                ThirdPartyProvidersSection(
+                    providers = settings.thirdPartyProviders,
+                    keyMasks = thirdPartyKeyMasks,
+                    fetchStates = thirdPartyFetchStates,
+                    onAddProvider = { name, url, key -> vm.addThirdPartyProvider(name, url, key) },
+                    onUpdateProvider = { id, name, url, key, enabled ->
+                        vm.updateThirdPartyProvider(id, name, url, key, enabled)
+                    },
+                    onSetProviderEnabled = { id, enabled -> vm.setThirdPartyProviderEnabled(id, enabled) },
+                    onSaveApiKey = { id, rawKey -> vm.saveThirdPartyApiKey(id, rawKey) },
+                    onDeleteProvider = { id -> vm.deleteThirdPartyProvider(id) },
+                    onFetchModelsManually = { id, overrideUrl, overrideKey ->
+                        vm.fetchThirdPartyModelsManually(id, overrideUrl, overrideKey)
+                    },
+                    onToggleModelEnabled = { pid, mid, enabled -> vm.toggleThirdPartyModelEnabled(pid, mid, enabled) },
+                    onSetFilteredModelsEnabled = { pid, enabled, query ->
+                        vm.setFilteredThirdPartyModelsEnabled(pid, enabled, query)
+                    },
+                    onAddManualModel = { pid, mid, supportsImg -> vm.addManualThirdPartyModel(pid, mid, supportsImg) },
+                    onRemoveModel = { pid, mid -> vm.removeThirdPartyModel(pid, mid) },
+                    onApplyToRuntime = { vm.applyThirdPartyProvidersToRuntime() }
+                )
+            }
+
+            // 4. DeepSeek Official Endpoint & Web Search (Advanced)
             item {
                 SettingsGroup(
-                    tr("接口与联网搜索（高级）", "Endpoint & web search (advanced)"),
-                    footer = tr("留空即使用 DeepSeek 官方接口。修改后需要重启运行环境。", "Leave empty for the official API. Restart the runtime after changing.")
+                    tr("DeepSeek 官方接口与联网搜索（高级）", "DeepSeek official endpoint & web search (advanced)"),
+                    footer = tr(
+                        "仅作用于 DeepSeek 官方 API Key；留空即使用 DeepSeek 官方接口。第三方 OpenAI 接口请在上方单独配置。",
+                        "Applies to the official DeepSeek API key only; leave empty for the default endpoint. Configure third-party OpenAI APIs separately above."
+                    )
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = baseUrl,
                             onValueChange = { baseUrl = it },
-                            label = { Text(tr("API 地址（DEEPSEEK_BASE_URL）", "API base URL (DEEPSEEK_BASE_URL)")) },
+                            label = { Text(tr("官方 API 地址（DEEPSEEK_BASE_URL）", "Official API base URL (DEEPSEEK_BASE_URL)")) },
                             placeholder = { Text("https://api.deepseek.com") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -174,8 +373,8 @@ fun ModelSettingsScreen(
             item {
                 InfoBanner(
                     text = tr(
-                        "模型和思考强度可以在对话输入框下方的按钮里随时切换，每个对话单独生效。",
-                        "Switch the model and reasoning effort from the chips under the chat input; each chat keeps its own choice."
+                        "模型和思考强度可以在对话输入框下方的按钮里随时切换（含 DeepSeek 官方账号、官方 API Key 及第三方 OpenAI 模型），每个对话单独生效。",
+                        "Switch models (DeepSeek official account, official API key, or third-party OpenAI models) and reasoning effort from the chips below the chat input."
                     ),
                     tone = PillTone.NEUTRAL
                 )
@@ -185,12 +384,38 @@ fun ModelSettingsScreen(
 
     if (confirmClear) {
         ConfirmDialog(
-            title = tr("清除 API Key？", "Clear API key?"),
-            text = tr("清除后 DSH 将无法调用模型，直到你重新设置。", "DSH won't be able to call the model until you set a new key."),
+            title = tr("清除 DeepSeek 官方 API Key？", "Clear official DeepSeek API key?"),
+            text = tr(
+                "仅清除 DeepSeek 官方 API Key，不会影响你的 DeepSeek 官方账号登录或第三方 API Key。",
+                "Clears only the official DeepSeek API key. Your DeepSeek account login and third-party API keys remain untouched."
+            ),
             confirmLabel = tr("清除", "Clear"),
             destructive = true,
             onConfirm = { vm.saveApiKey("") },
             onDismiss = { confirmClear = false }
         )
     }
+
+    if (confirmSignOut) {
+        ConfirmDialog(
+            title = tr("退出 DeepSeek 官方账号？", "Sign out of DeepSeek account?"),
+            text = tr(
+                "将注销并删除本机保存的 DeepSeek 开放平台登录凭证，不会影响官方 API Key 或第三方 API Key。",
+                "Signs out and deletes the stored DeepSeek account token on this phone. Your API keys remain unaffected."
+            ),
+            confirmLabel = tr("退出登录", "Sign out"),
+            destructive = true,
+            onConfirm = { vm.signOutDeepSeekAccount(isZh = isZh) },
+            onDismiss = { confirmSignOut = false }
+        )
+    }
+}
+
+private fun formatWalletAmount(currency: String, balance: String): String {
+    val symbol = when (currency.uppercase()) {
+        "CNY", "RMB" -> "¥"
+        "USD" -> "$"
+        else -> "$currency "
+    }
+    return "$symbol$balance"
 }
