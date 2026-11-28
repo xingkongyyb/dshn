@@ -99,6 +99,7 @@ fun DeviceBridgeScreen(
     val rootAuthorizing by vm.rootAuthorizing.collectAsStateWithLifecycle()
     val vdState by vm.virtualDisplayState.collectAsStateWithLifecycle()
     val vdFrame by vm.virtualDisplayFrame.collectAsStateWithLifecycle()
+    val bridgeSessionApprovals by vm.bridgeSessionApprovals.collectAsStateWithLifecycle()
     val audit by vm.auditEntries.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -145,12 +146,36 @@ fun DeviceBridgeScreen(
             item {
                 InfoBanner(
                     text = tr(
-                        "设备桥让 DSH 能读取屏幕、点按操作、执行 ADB 或 Root 命令。所有能力默认关闭；高危操作每次都会弹窗请你确认，并记录审计日志。",
-                        "The device bridge lets DSH read the screen, tap, and run ADB or Root commands. Everything is off by default; risky actions ask you every time and are audited."
+                        "设备桥让 DSH 能读取屏幕、点按操作、执行 ADB 或 Root 命令。所有能力默认关闭；确认弹窗支持记住同类操作免重复打扰，并全程记录审计日志。",
+                        "The device bridge lets DSH read the screen, tap, and run ADB or Root commands. Everything is off by default; prompts can remember approved categories for this session and all calls are audited."
                     ),
                     icon = Icons.Rounded.Shield,
                     tone = PillTone.INFO
                 )
+            }
+            if (bridgeSessionApprovals.hasAnyGrant) {
+                item {
+                    val summaryText = if (bridgeSessionApprovals.trustAllNonMandatory) {
+                        tr(
+                            "本次运行已记住：全部常规设备操作免弹窗确认（高危强制 Root 仍需确认）。",
+                            "Remembered for this session: all standard device actions auto-approved (mandatory Root still prompts)."
+                        )
+                    } else {
+                        val groups = bridgeSessionApprovals.trustedGroups
+                            .map { bridgeCapabilityGroupLabel(it) }
+                            .joinToString("、")
+                        tr(
+                            "本次运行已记住免确认：$groups",
+                            "Remembered auto-allow groups: $groups"
+                        )
+                    }
+                    InfoBanner(
+                        text = summaryText,
+                        tone = PillTone.SUCCESS,
+                        actionLabel = tr("重置", "Reset"),
+                        onAction = { vm.clearBridgeSessionApprovals() }
+                    )
+                }
             }
             item {
                 SettingsGroup(tr("能力开关", "Capabilities")) {

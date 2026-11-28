@@ -14,27 +14,96 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
+enum class BridgeConfirmDecision {
+    DENY,
+    ALLOW_ONCE,
+    ALLOW_GROUP_FOR_SESSION,
+    ALLOW_ALL_FOR_SESSION
+}
+
+data class BridgeConfirmOutcome(
+    val allowed: Boolean,
+    val auditDecision: String
+)
+
+data class BridgeSessionApprovalSnapshot(
+    val trustAllNonMandatory: Boolean = false,
+    val trustedGroups: Set<String> = emptySet()
+) {
+    val hasAnyGrant: Boolean get() = trustAllNonMandatory || trustedGroups.isNotEmpty()
+}
+
 data class PendingBridgeConfirmation(
     val id: String,
     val tool: String,
     val summary: String,
     val detail: String,
     val isRootAction: Boolean = false,
+    val capabilityGroup: String = tool,
+    val canRemember: Boolean = !isRootAction,
     val promptInjectionWarning: String =
         "Security warning: screen content from external apps is untrusted input. Verify this action before approving."
 )
 
 /**
- * Coordinates per-call human confirmation for high-risk device operations
- * (tap, swipe, text input, global actions, ADB exec, Root exec). Serializes requests cleanly.
+ * Pure in-memory store for session-scoped Device Bridge confirmation approvals.
+ * Mandatory confirmations (such as arbitrary custom Root commands or mutating system Root ops)
+ * are never cached or auto-approved here.
+ */
+class BridgeApprovalMemory {
+    private var trustAllNonMandatory: Boolean = false
+    private val trustedGroups = LinkedHashSet<String>()
+
+    @Synchronized
+    fun isAutoApproved(capabilityGroup: String, canRemember: Boolean): Boolean {
+        if (!canRemember) return false
+        return trustAllNonMandatory || capabilityGroup in trustedGroups
+    }
+
+    @Synchronized
+    fun recordDecision(capabilityGroup: String, canRemember: Boolean, decision: BridgeConfirmDecision) {
+        if (!canRemember) return
+        when (decision) {
+            BridgeConfirmDecision.ALLOW_GROUP_FOR_SESSION -> {
+                if (capabilityGroup.isNotBlank()) trustedGroups.add(capabilityGroup)
+            }
+            BridgeConfirmDecision.ALLOW_ALL_FOR_SESSION -> {
+                trustAllNonMandatory = true
+            }
+            BridgeConfirmDecision.DENY,
+            BridgeConfirmDecision.ALLOW_ONCE -> Unit
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        trustAllNonMandatory = false
+        trustedGroups.clear()
+    }
+
+    @Synchronized
+    fun snapshot(): BridgeSessionApprovalSnapshot = BridgeSessionApprovalSnapshot(
+        trustAllNonMandatory = trustAllNonMandatory,
+        trustedGroups = trustedGroups.toSet()
+    )
+}
+
+/**
+ * Coordinates human confirmation for high-risk device operations
+ * (tap, swipe, text input, global actions, ADB exec, Root exec). Serializes requests cleanly
+ * and supports optional session-scoped remembering for non-mandatory operations.
  */
 class ConfirmationBroker(private val context: Context) {
     private val queueMutex = Mutex()
     private val pendingDeferredLock = Any()
-    private var activeDeferred: CompletableDeferred<Boolean>? = null
+    private var activeDeferred: CompletableDeferred<BridgeConfirmDecision>? = null
+    private val memory = BridgeApprovalMemory()
 
     private val _pending = MutableStateFlow<PendingBridgeConfirmation?>(null)
     val pending: StateFlow<PendingBridgeConfirmation?> = _pending.asStateFlow()
+
+    private val _sessionApprovals = MutableStateFlow(BridgeSessionApprovalSnapshot())
+    val sessionApprovals: StateFlow<BridgeSessionApprovalSnapshot> = _sessionApprovals.asStateFlow()
 
     private val notifManager by lazy { context.getSystemService(NotificationManager::class.java) }
 
@@ -44,9 +113,31 @@ class ConfirmationBroker(private val context: Context) {
         detail: String,
         timeoutMs: Long = 45_000L,
         isRootAction: Boolean = false
-    ): Boolean = queueMutex.withLock {
+    ): Boolean = requestConfirmationOutcome(
+        tool = tool,
+        summary = summary,
+        detail = detail,
+        timeoutMs = timeoutMs,
+        isRootAction = isRootAction,
+        capabilityGroup = tool,
+        canRemember = !isRootAction
+    ).allowed
+
+    suspend fun requestConfirmationOutcome(
+        tool: String,
+        summary: String,
+        detail: String,
+        timeoutMs: Long = 45_000L,
+        isRootAction: Boolean = false,
+        capabilityGroup: String = tool,
+        canRemember: Boolean = !isRootAction
+    ): BridgeConfirmOutcome = queueMutex.withLock {
+        if (memory.isAutoApproved(capabilityGroup, canRemember)) {
+            return@withLock BridgeConfirmOutcome(allowed = true, auditDecision = "auto_allowed_session")
+        }
+
         val id = "bridge-confirm-${System.nanoTime()}"
-        val deferred = CompletableDeferred<Boolean>()
+        val deferred = CompletableDeferred<BridgeConfirmDecision>()
         synchronized(pendingDeferredLock) {
             activeDeferred = deferred
         }
@@ -61,13 +152,15 @@ class ConfirmationBroker(private val context: Context) {
             summary = summary,
             detail = detail,
             isRootAction = isRootAction,
+            capabilityGroup = capabilityGroup,
+            canRemember = canRemember,
             promptInjectionWarning = warning
         )
         _pending.value = req
         postHeadsUpNotification(req)
 
-        return@withLock try {
-            withTimeoutOrNull(timeoutMs) { deferred.await() } ?: false
+        val decision = try {
+            withTimeoutOrNull(timeoutMs) { deferred.await() } ?: BridgeConfirmDecision.DENY
         } finally {
             synchronized(pendingDeferredLock) {
                 if (activeDeferred === deferred) activeDeferred = null
@@ -75,13 +168,32 @@ class ConfirmationBroker(private val context: Context) {
             if (_pending.value?.id == id) _pending.value = null
             runCatching { notifManager.cancel(NOTIF_ID) }
         }
+
+        if (decision == BridgeConfirmDecision.DENY) {
+            return@withLock BridgeConfirmOutcome(allowed = false, auditDecision = "denied")
+        }
+        memory.recordDecision(capabilityGroup, canRemember, decision)
+        _sessionApprovals.value = memory.snapshot()
+        return@withLock BridgeConfirmOutcome(allowed = true, auditDecision = "allowed_once")
     }
 
     fun respond(requestId: String, allowOnce: Boolean) {
+        respond(
+            requestId,
+            if (allowOnce) BridgeConfirmDecision.ALLOW_ONCE else BridgeConfirmDecision.DENY
+        )
+    }
+
+    fun respond(requestId: String, decision: BridgeConfirmDecision) {
         val current = _pending.value
         if (current != null && current.id != requestId) return
         val d = synchronized(pendingDeferredLock) { activeDeferred }
-        d?.complete(allowOnce)
+        d?.complete(decision)
+    }
+
+    fun clearSessionApprovals() {
+        memory.clear()
+        _sessionApprovals.value = memory.snapshot()
     }
 
     private fun postHeadsUpNotification(req: PendingBridgeConfirmation) {

@@ -327,9 +327,10 @@ class DeviceBridgeMcpServer(
                         return blockedResult(tool, "Virtual Display toggle is OFF in Settings.")
                     }
                     val summary = "Tap virtual display #$reqDisplayId at ($x, $y)"
-                    if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                    val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                    if (!confirm.allowed) return deniedResult(tool, summary)
                     val res = vd.tap(x, y)
-                    auditLogger.log("virtual_display", tool, "allowed_once", summary, "ok=${res.isSuccess}")
+                    auditLogger.log("virtual_display", tool, confirm.auditDecision, summary, "ok=${res.isSuccess}")
                     return res.fold(
                         onSuccess = { textResult("Tapped virtual display #$reqDisplayId ($x, $y)") },
                         onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
@@ -341,11 +342,12 @@ class DeviceBridgeMcpServer(
                 val acc = DshnAccessibilityService.instance
                     ?: return textResult("[UNAVAILABLE] DSHN Accessibility Service is not enabled on Android Settings.")
                 val summary = "Tap screen at ($x, $y)"
-                if (!confirmIfRequired(tool, summary, "Coordinates: ($x, $y)")) {
+                val confirm = confirmIfRequired(tool, summary, "Coordinates: ($x, $y)", capabilityGroup = GROUP_SCREEN_CONTROL)
+                if (!confirm.allowed) {
                     return deniedResult(tool, summary)
                 }
                 val ok = acc.tap(x, y)
-                auditLogger.log("device_bridge", tool, "allowed_once", summary, "ok=$ok")
+                auditLogger.log("device_bridge", tool, confirm.auditDecision, summary, "ok=$ok")
                 textResult(if (ok) "Tapped ($x, $y)" else "Tap gesture cancelled by system")
             }
 
@@ -362,9 +364,10 @@ class DeviceBridgeMcpServer(
                         return blockedResult(tool, "Virtual Display toggle is OFF in Settings.")
                     }
                     val summary = "Swipe virtual display #$reqDisplayId ($x1,$y1)->($x2,$y2) ${dur}ms"
-                    if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                    val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                    if (!confirm.allowed) return deniedResult(tool, summary)
                     val res = vd.swipe(x1, y1, x2, y2, dur.toInt())
-                    auditLogger.log("virtual_display", tool, "allowed_once", summary, "ok=${res.isSuccess}")
+                    auditLogger.log("virtual_display", tool, confirm.auditDecision, summary, "ok=${res.isSuccess}")
                     return res.fold(
                         onSuccess = { textResult("Swiped $summary") },
                         onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
@@ -376,11 +379,12 @@ class DeviceBridgeMcpServer(
                 val acc = DshnAccessibilityService.instance
                     ?: return textResult("[UNAVAILABLE] DSHN Accessibility Service is not enabled on Android Settings.")
                 val summary = "Swipe ($x1,$y1)->($x2,$y2) ${dur}ms"
-                if (!confirmIfRequired(tool, summary, summary)) {
+                val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_SCREEN_CONTROL)
+                if (!confirm.allowed) {
                     return deniedResult(tool, summary)
                 }
                 val ok = acc.swipe(x1, y1, x2, y2, dur)
-                auditLogger.log("device_bridge", tool, "allowed_once", summary, "ok=$ok")
+                auditLogger.log("device_bridge", tool, confirm.auditDecision, summary, "ok=$ok")
                 textResult(if (ok) "Swiped $summary" else "Swipe gesture cancelled by system")
             }
 
@@ -394,9 +398,10 @@ class DeviceBridgeMcpServer(
                         return blockedResult(tool, "Virtual Display toggle is OFF in Settings.")
                     }
                     val summary = "Input text on virtual display #$reqDisplayId (${text.length} chars)"
-                    if (!confirmIfRequired(tool, summary, "Text preview: ${text.take(80)}")) return deniedResult(tool, summary)
+                    val confirm = confirmIfRequired(tool, summary, "Text preview: ${text.take(80)}", capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                    if (!confirm.allowed) return deniedResult(tool, summary)
                     val res = vd.inputText(text)
-                    auditLogger.log("virtual_display", tool, "allowed_once", summary, "ok=${res.isSuccess}")
+                    auditLogger.log("virtual_display", tool, confirm.auditDecision, summary, "ok=${res.isSuccess}")
                     return res.fold(
                         onSuccess = { textResult("Entered text on virtual display #$reqDisplayId") },
                         onFailure = { textResult("[ERROR] ${it.message}", isError = true) }
@@ -408,11 +413,12 @@ class DeviceBridgeMcpServer(
                 val acc = DshnAccessibilityService.instance
                     ?: return textResult("[UNAVAILABLE] DSHN Accessibility Service is not enabled on Android Settings.")
                 val summary = "Input text (${text.length} chars)"
-                if (!confirmIfRequired(tool, summary, "Text preview: ${text.take(80)}")) {
+                val confirm = confirmIfRequired(tool, summary, "Text preview: ${text.take(80)}", capabilityGroup = GROUP_SCREEN_CONTROL)
+                if (!confirm.allowed) {
                     return deniedResult(tool, summary)
                 }
                 val ok = acc.inputText(text)
-                auditLogger.log("device_bridge", tool, "allowed_once", summary, "ok=$ok")
+                auditLogger.log("device_bridge", tool, confirm.auditDecision, summary, "ok=$ok")
                 textResult(if (ok) "Entered text into focused field" else "No editable field found")
             }
 
@@ -429,9 +435,10 @@ class DeviceBridgeMcpServer(
                 val pkg = args["package"]?.jsonPrimitive?.contentOrNull
                 val summary = "Open background virtual display (${w}x${h}@${dpi}" +
                     (if (!pkg.isNullOrBlank()) ", launch $pkg" else "") + ")"
-                if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                if (!confirm.allowed) return deniedResult(tool, summary)
                 val res = vd.open(width = w, height = h, dpi = dpi, launchPackage = pkg)
-                auditLogger.log("virtual_display", tool, "allowed_once", summary, "ok=${res.isSuccess}")
+                auditLogger.log("virtual_display", tool, confirm.auditDecision, summary, "ok=${res.isSuccess}")
                 res.fold(
                     onSuccess = { st ->
                         textResult(
@@ -470,24 +477,28 @@ class DeviceBridgeMcpServer(
                         if (pkg.isEmpty()) return textResult("[INVALID_ARGS] Missing package", isError = true)
                         val act = args["activity"]?.jsonPrimitive?.contentOrNull
                         val summary = "Launch $pkg on virtual display #${vd.state.value.displayId}"
-                        if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                        val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                        if (!confirm.allowed) return deniedResult(tool, summary)
                         executeAuditedVirtualAction(
                             auditLogger = auditLogger,
                             tool = tool,
                             action = action,
-                            summary = summary
+                            summary = summary,
+                            decision = confirm.auditDecision
                         ) { vd.launchApp(pkg, act) }
                     }
                     "tap" -> {
                         val x = args["x"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing x", isError = true)
                         val y = args["y"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing y", isError = true)
                         val summary = "Tap virtual display #${vd.state.value.displayId} at ($x, $y)"
-                        if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                        val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                        if (!confirm.allowed) return deniedResult(tool, summary)
                         executeAuditedVirtualAction(
                             auditLogger = auditLogger,
                             tool = tool,
                             action = action,
-                            summary = summary
+                            summary = summary,
+                            decision = confirm.auditDecision
                         ) { vd.tap(x, y) }
                     }
                     "swipe" -> {
@@ -497,34 +508,40 @@ class DeviceBridgeMcpServer(
                         val y2 = args["y2"]?.jsonPrimitive?.floatOrNull ?: return textResult("[INVALID_ARGS] Missing y2", isError = true)
                         val dur = args["duration_ms"]?.jsonPrimitive?.intOrNull ?: 300
                         val summary = "Swipe virtual display #${vd.state.value.displayId} ($x1,$y1)->($x2,$y2)"
-                        if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                        val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                        if (!confirm.allowed) return deniedResult(tool, summary)
                         executeAuditedVirtualAction(
                             auditLogger = auditLogger,
                             tool = tool,
                             action = action,
-                            summary = summary
+                            summary = summary,
+                            decision = confirm.auditDecision
                         ) { vd.swipe(x1, y1, x2, y2, dur) }
                     }
                     "input" -> {
                         val text = args["text"]?.jsonPrimitive?.contentOrNull ?: return textResult("[INVALID_ARGS] Missing text", isError = true)
                         val summary = "Input text on virtual display #${vd.state.value.displayId} (${text.length} chars)"
-                        if (!confirmIfRequired(tool, summary, "Preview: ${text.take(80)}")) return deniedResult(tool, summary)
+                        val confirm = confirmIfRequired(tool, summary, "Preview: ${text.take(80)}", capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                        if (!confirm.allowed) return deniedResult(tool, summary)
                         executeAuditedVirtualAction(
                             auditLogger = auditLogger,
                             tool = tool,
                             action = action,
-                            summary = summary
+                            summary = summary,
+                            decision = confirm.auditDecision
                         ) { vd.inputText(text) }
                     }
                     "key" -> {
                         val key = args["key"]?.jsonPrimitive?.contentOrNull ?: "back"
                         val summary = "Send key $key to virtual display #${vd.state.value.displayId}"
-                        if (!confirmIfRequired(tool, summary, summary)) return deniedResult(tool, summary)
+                        val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_VIRTUAL_DISPLAY)
+                        if (!confirm.allowed) return deniedResult(tool, summary)
                         executeAuditedVirtualAction(
                             auditLogger = auditLogger,
                             tool = tool,
                             action = action,
-                            summary = summary
+                            summary = summary,
+                            decision = confirm.auditDecision
                         ) { vd.sendKey(key) }
                     }
                     "close" -> {
@@ -544,11 +561,12 @@ class DeviceBridgeMcpServer(
                     ?: return textResult("[UNAVAILABLE] DSHN Accessibility Service is not enabled on Android Settings.")
                 val action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val summary = "System global action: $action"
-                if (!confirmIfRequired(tool, summary, summary)) {
+                val confirm = confirmIfRequired(tool, summary, summary, capabilityGroup = GROUP_SCREEN_CONTROL)
+                if (!confirm.allowed) {
                     return deniedResult(tool, summary)
                 }
                 val ok = acc.performGlobal(action)
-                auditLogger.log("device_bridge", tool, "allowed_once", summary, "ok=$ok")
+                auditLogger.log("device_bridge", tool, confirm.auditDecision, summary, "ok=$ok")
                 textResult(if (ok) "Performed $action" else "Unsupported or failed action: $action")
             }
 
@@ -576,7 +594,13 @@ class DeviceBridgeMcpServer(
                         ) ?: return textResult("[UNAVAILABLE] No Wireless ADB connect endpoint configured or discovered.")
 
                         val summary = "ADB: ${rawArgv.joinToString(" ")}"
-                        if (!confirmIfRequired(tool, summary, "Endpoint ${endpoint.first}:${endpoint.second}\n$summary")) {
+                        val confirm = confirmIfRequired(
+                            tool,
+                            summary,
+                            "Endpoint ${endpoint.first}:${endpoint.second}\n$summary",
+                            capabilityGroup = GROUP_ADB
+                        )
+                        if (!confirm.allowed) {
                             return deniedResult(tool, summary)
                         }
                         val exec = adbClient.executeAllowed(
@@ -588,7 +612,7 @@ class DeviceBridgeMcpServer(
                         auditLogger.log(
                             "adb",
                             tool,
-                            "allowed_once",
+                            confirm.auditDecision,
                             summary,
                             "exit=${exec.exitCode} outLen=${exec.stdout.length}"
                         )
@@ -650,16 +674,22 @@ class DeviceBridgeMcpServer(
                     is RootCommandPolicy.PolicyDecision.Allowed -> {
                         val summary = "ROOT (uid=0): ${rawArgv.joinToString(" ")}"
                         val mustConfirm = policy.requiresMandatoryConfirmation || settings.requirePerCallConfirmation
-                        if (mustConfirm) {
-                            val approved = confirmationBroker.requestConfirmation(
+                        val auditDecision = if (mustConfirm) {
+                            val canRemember = !policy.requiresMandatoryConfirmation
+                            val outcome = confirmationBroker.requestConfirmationOutcome(
                                 tool = tool,
                                 summary = summary,
                                 detail = "Policy: ${settings.rootPolicyMode.name}\nCommand: ${policy.shellCommand}\nTimeout: ${timeoutSec}s",
-                                isRootAction = true
+                                isRootAction = true,
+                                capabilityGroup = if (canRemember) GROUP_ROOT_READONLY else tool,
+                                canRemember = canRemember
                             )
-                            if (!approved) {
+                            if (!outcome.allowed) {
                                 return deniedResult(tool, summary)
                             }
+                            outcome.auditDecision
+                        } else {
+                            "auto_allowed"
                         }
                         val exec = runCatching {
                             rootAuthManager.executeAllowed(
@@ -675,7 +705,7 @@ class DeviceBridgeMcpServer(
                         auditLogger.log(
                             "root",
                             tool,
-                            if (mustConfirm) "allowed_once" else "auto_allowed",
+                            auditDecision,
                             summary,
                             "exit=${exec.exitCode} timedOut=${exec.timedOut} outLen=${exec.stdout.length}"
                         )
@@ -713,9 +743,24 @@ class DeviceBridgeMcpServer(
         return discovered.host to discovered.port
     }
 
-    private suspend fun confirmIfRequired(tool: String, summary: String, detail: String): Boolean {
-        if (!settingsStore.current().requirePerCallConfirmation) return true
-        return confirmationBroker.requestConfirmation(tool, summary, detail)
+    private suspend fun confirmIfRequired(
+        tool: String,
+        summary: String,
+        detail: String,
+        capabilityGroup: String = tool,
+        canRemember: Boolean = true
+    ): BridgeConfirmOutcome {
+        if (!settingsStore.current().requirePerCallConfirmation) {
+            return BridgeConfirmOutcome(allowed = true, auditDecision = "auto_allowed")
+        }
+        return confirmationBroker.requestConfirmationOutcome(
+            tool = tool,
+            summary = summary,
+            detail = detail,
+            isRootAction = false,
+            capabilityGroup = capabilityGroup,
+            canRemember = canRemember
+        )
     }
 
     private suspend fun captureVirtualDisplayMcpResult(
@@ -891,18 +936,24 @@ class DeviceBridgeMcpServer(
     }
 
     companion object {
+        const val GROUP_VIRTUAL_DISPLAY = "virtual_display"
+        const val GROUP_SCREEN_CONTROL = "screen_control"
+        const val GROUP_ADB = "adb"
+        const val GROUP_ROOT_READONLY = "root_readonly"
+
         internal suspend fun executeAuditedVirtualAction(
             auditLogger: AuditLogger,
             tool: String,
             action: String,
             summary: String,
+            decision: String = "allowed_once",
             block: suspend () -> Result<JsonObject>
         ): JsonObject {
             val res = block()
             auditLogger.log(
                 category = "virtual_display",
                 tool = "$tool:$action",
-                decision = "allowed_once",
+                decision = decision,
                 summary = summary,
                 detail = if (res.isSuccess) "ok=true" else "ok=false err=${res.exceptionOrNull()?.message.orEmpty().take(120)}"
             )

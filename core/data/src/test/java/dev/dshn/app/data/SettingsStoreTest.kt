@@ -104,4 +104,19 @@ class SettingsStoreTest {
         val reloaded2 = SettingsStore(filesDir, xorCipher)
         assertEquals(setOf("sess-b"), reloaded2.current().archivedSessionIds)
     }
+
+    @Test
+    fun acpApprovalPolicyDefaultsToRememberAndPersists() {
+        val filesDir = tmp.newFolder("files-approval")
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals(AcpApprovalPolicy.REMEMBER_IN_SESSION, store.current().acpApprovalPolicy)
+
+        store.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.AUTO_APPROVE_ALL) }
+        val reloadedAuto = SettingsStore(filesDir, xorCipher)
+        assertEquals(AcpApprovalPolicy.AUTO_APPROVE_ALL, reloadedAuto.current().acpApprovalPolicy)
+
+        reloadedAuto.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.ASK_EVERY_TIME) }
+        val reloadedAsk = SettingsStore(filesDir, xorCipher)
+        assertEquals(AcpApprovalPolicy.ASK_EVERY_TIME, reloadedAsk.current().acpApprovalPolicy)
+    }
 }

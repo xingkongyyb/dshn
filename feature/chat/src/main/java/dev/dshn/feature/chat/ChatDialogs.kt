@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,7 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.dshn.app.runtime.AcpApprovalGrantScope
+import dev.dshn.app.runtime.AcpPermissionApprovalStore
 import dev.dshn.app.runtime.PendingAcpPermissionUi
 import dev.dshn.app.runtime.UserQuestionAnswer
 import dev.dshn.app.runtime.UserQuestionRequest
@@ -58,32 +63,70 @@ private fun permissionOptionLabel(kind: String?, fallback: String): String = whe
     else -> fallback
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AcpPermissionDialog(
     req: PendingAcpPermissionUi,
     sessionLabel: String? = null,
-    onSelect: (String) -> Unit,
+    onSelect: (optionId: String, grantScope: AcpApprovalGrantScope) -> Unit,
     onCancel: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val allowOptionId = AcpPermissionApprovalStore.pickAllowOptionId(req.options)
+    val rejectOptionId = AcpPermissionApprovalStore.pickRejectOptionId(req.options)
+    val toolName = req.toolName?.takeIf { it.isNotBlank() }
+
     AlertDialog(
         onDismissRequest = onCancel,
         icon = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text(tr("DSH 请求执行操作", "DSH wants to run an action")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!sessionLabel.isNullOrBlank()) {
-                    StatusPill(
-                        text = tr("对话：$sessionLabel", "Chat: $sessionLabel"),
-                        tone = PillTone.INFO,
-                        showDot = true
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!sessionLabel.isNullOrBlank()) {
+                        StatusPill(
+                            text = tr("对话：$sessionLabel", "Chat: $sessionLabel"),
+                            tone = PillTone.INFO,
+                            showDot = true
+                        )
+                    }
+                    if (toolName != null) {
+                        StatusPill(
+                            text = toolName,
+                            tone = PillTone.NEUTRAL
+                        )
+                    }
+                    if (!req.requestedSandboxMode.isNullOrBlank()) {
+                        StatusPill(
+                            text = tr("权限：${req.requestedSandboxMode}", "Mode: ${req.requestedSandboxMode}"),
+                            tone = PillTone.WARNING
+                        )
+                    }
+                }
+                if (req.actionSummary.isNotBlank()) {
+                    Text(
+                        req.actionSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    Text(
+                        tr("请确认是否允许以下操作：", "Review the action below before allowing it:"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    tr("请确认是否允许以下操作：", "Review the action below before allowing it:"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                val fallbackTitle = req.title?.takeIf { it.isNotBlank() }
+                val codeText = when {
+                    req.commandOrTarget.isNotBlank() -> req.commandOrTarget
+                    req.rawInputPreview.isNotBlank() -> req.rawInputPreview
+                    fallbackTitle != null -> fallbackTitle
+                    else -> tr("工具调用", "Tool call") + " ${req.toolCallId.orEmpty()}"
+                }
                 Surface(
                     color = semantic.codeBg,
                     shape = RoundedCornerShape(12.dp),
@@ -92,9 +135,9 @@ fun AcpPermissionDialog(
                 ) {
                     SelectionContainer {
                         Text(
-                            req.title ?: tr("工具调用", "Tool call") + " ${req.toolCallId.orEmpty()}",
+                            codeText,
                             modifier = Modifier
-                                .heightIn(max = 220.dp)
+                                .heightIn(max = 180.dp)
                                 .verticalScroll(rememberScrollState())
                                 .padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
@@ -102,39 +145,102 @@ fun AcpPermissionDialog(
                         )
                     }
                 }
-                val ordered = req.options.sortedBy {
-                    when (it.kind) {
-                        "allow_once" -> 0
-                        "allow_always" -> 1
-                        "reject_once" -> 2
-                        "reject_always" -> 3
-                        else -> 4
-                    }
+                if (!req.justification.isNullOrBlank()) {
+                    Text(
+                        tr("说明：${req.justification}", "Reason: ${req.justification}"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    for (opt in ordered) {
-                        val label = permissionOptionLabel(opt.kind, opt.name)
-                        when {
-                            opt.kind == "allow_once" -> Button(
-                                onClick = { onSelect(opt.optionId) },
+
+                if (allowOptionId != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        Button(
+                            onClick = { onSelect(allowOptionId, AcpApprovalGrantScope.ALL_IN_SESSION) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("acp_permission_allow_session")
+                        ) {
+                            Text(tr("允许并本对话免确认", "Allow for this chat"))
+                        }
+                        if (toolName != null) {
+                            FilledTonalButton(
+                                onClick = { onSelect(allowOptionId, AcpApprovalGrantScope.TOOL_IN_SESSION) },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .testTag("acp_permission_allow_tool")
+                            ) {
+                                Text(tr("本对话仅允许「$toolName」", "Allow \"$toolName\" in this chat"))
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { onSelect(allowOptionId, AcpApprovalGrantScope.ONCE) },
+                                modifier = Modifier
+                                    .weight(1f)
                                     .testTag("acp_permission_allow_once")
-                            ) { Text(label) }
-                            opt.kind?.startsWith("allow") == true -> FilledTonalButton(
-                                onClick = { onSelect(opt.optionId) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(label) }
-                            else -> OutlinedButton(
-                                onClick = { onSelect(opt.optionId) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(label) }
+                            ) {
+                                Text(tr("仅允许本次", "Allow once"))
+                            }
+                            if (rejectOptionId != null) {
+                                OutlinedButton(
+                                    onClick = { onSelect(rejectOptionId, AcpApprovalGrantScope.ONCE) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("acp_permission_reject")
+                                ) {
+                                    Text(tr("拒绝", "Reject"))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val ordered = req.options.sortedBy {
+                        when (it.kind) {
+                            "allow_once" -> 0
+                            "allow_always" -> 1
+                            "reject_once" -> 2
+                            "reject_always" -> 3
+                            else -> 4
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        for (opt in ordered) {
+                            val label = permissionOptionLabel(opt.kind, opt.name)
+                            when {
+                                opt.kind == "allow_once" -> Button(
+                                    onClick = { onSelect(opt.optionId, AcpApprovalGrantScope.ONCE) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("acp_permission_allow_once")
+                                ) { Text(label) }
+                                opt.kind?.startsWith("allow") == true -> FilledTonalButton(
+                                    onClick = { onSelect(opt.optionId, AcpApprovalGrantScope.ALL_IN_SESSION) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(label) }
+                                else -> OutlinedButton(
+                                    onClick = { onSelect(opt.optionId, AcpApprovalGrantScope.ONCE) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(label) }
+                            }
                         }
                     }
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            if (allowOptionId != null) {
+                TextButton(
+                    onClick = { onSelect(allowOptionId, AcpApprovalGrantScope.ALWAYS_ALL_CHATS) },
+                    modifier = Modifier.testTag("acp_permission_allow_always_global")
+                ) {
+                    Text(tr("始终自动允许", "Auto-allow all"))
+                }
+            }
+        },
         dismissButton = {
             TextButton(onClick = onCancel, modifier = Modifier.testTag("acp_permission_cancel")) {
                 Text(tr("取消本轮", "Cancel"))

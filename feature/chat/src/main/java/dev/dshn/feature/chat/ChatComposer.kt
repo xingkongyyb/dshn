@@ -36,8 +36,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.RuntimeLifecycleState
+import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
@@ -123,6 +125,12 @@ internal fun Composer(
     readOnly: Boolean,
     sessionAttached: Boolean,
     configOptions: List<AcpConfigOption>,
+    approvalPolicy: AcpApprovalPolicy,
+    sessionApprovals: SessionApprovalSnapshot,
+    onSetApprovalPolicy: (AcpApprovalPolicy) -> Unit,
+    onToggleSessionTrustAll: (Boolean) -> Unit,
+    onRevokeToolApproval: (String) -> Unit,
+    onClearSessionApprovals: () -> Unit,
     usageUsed: Long,
     usageSize: Long,
     contextInspect: ContextInspectSnapshot?,
@@ -190,6 +198,15 @@ internal fun Composer(
                             for (opt in groups.others) {
                                 key(opt.id) { OptionMenuChip(opt, onSetOption) }
                             }
+                            ApprovalPolicyMenuChip(
+                                policy = approvalPolicy,
+                                sessionApprovals = sessionApprovals,
+                                sessionAttached = sessionAttached,
+                                onSetPolicy = onSetApprovalPolicy,
+                                onToggleSessionTrustAll = onToggleSessionTrustAll,
+                                onRevokeTool = onRevokeToolApproval,
+                                onClearSessionApprovals = onClearSessionApprovals
+                            )
                         }
                     }
                 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.dshn.app.bridge.RootAuthManager
 import dev.dshn.app.bridge.RootAuthState
+import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AppLocaleMode
 import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.AppThemeMode
@@ -118,6 +119,10 @@ class SettingsViewModel(
                 BannerAction.RESTART_RUNTIME
             )
         }
+    }
+
+    fun setAcpApprovalPolicy(policy: AcpApprovalPolicy) {
+        runtimeSessionCoordinator.setAcpApprovalPolicy(policy)
     }
 
     fun saveWorkspaceSettings(defaultCwd: String, bindHostPath: String) {

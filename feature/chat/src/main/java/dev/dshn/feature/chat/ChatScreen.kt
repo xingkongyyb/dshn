@@ -86,6 +86,7 @@ fun ChatScreen(
     val interruptedBanner by vm.interruptedTurnBanner.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val sessionsAwaitingInput by vm.sessionsAwaitingInput.collectAsStateWithLifecycle()
+    val activeSessionApprovals by vm.activeSessionApprovals.collectAsStateWithLifecycle()
     val envManifest by vm.envManifest.collectAsStateWithLifecycle()
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
     val activeCwd by vm.activeCwd.collectAsStateWithLifecycle()
@@ -276,6 +277,12 @@ fun ChatScreen(
                     readOnly = readOnly,
                     sessionAttached = sessionAttached,
                     configOptions = configOptions,
+                    approvalPolicy = settings.acpApprovalPolicy,
+                    sessionApprovals = activeSessionApprovals,
+                    onSetApprovalPolicy = { vm.setAcpApprovalPolicy(it) },
+                    onToggleSessionTrustAll = { vm.setActiveSessionTrustAll(it) },
+                    onRevokeToolApproval = { vm.revokeActiveSessionToolApproval(it) },
+                    onClearSessionApprovals = { vm.clearActiveSessionApprovals() },
                     usageUsed = usageUsed,
                     usageSize = usageSize,
                     contextInspect = contextInspect,

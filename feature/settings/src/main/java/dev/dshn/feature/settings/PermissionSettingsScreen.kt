@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.core.ui.AcpApprovalPolicyCards
 import dev.dshn.core.ui.PermissionTierCards
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsGroup
@@ -49,6 +50,26 @@ fun PermissionSettingsScreen(
                     PermissionTierCards(selected = settings.permissionMode, onSelect = { vm.setPermissionTier(it) })
                     Text(
                         tr("切换后需要重启运行环境才会生效。", "Restart the runtime for the change to take effect."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 6.dp, top = 8.dp)
+                    )
+                }
+            }
+            item {
+                Column {
+                    Text(
+                        tr("工具授权确认", "Tool approval prompts"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                    )
+                    AcpApprovalPolicyCards(
+                        selected = settings.acpApprovalPolicy,
+                        onSelect = { vm.setAcpApprovalPolicy(it) }
+                    )
+                    Text(
+                        tr("立即生效，无需重启运行环境。在聊天输入框底部也可随时切换。", "Takes effect immediately without restarting. You can also toggle this right from the chat composer."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 6.dp, top = 8.dp)

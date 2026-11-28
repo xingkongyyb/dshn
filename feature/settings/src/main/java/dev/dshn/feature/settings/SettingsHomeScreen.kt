@@ -52,6 +52,7 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.acpApprovalPolicyLabel
 import dev.dshn.core.ui.appVersionName
 import dev.dshn.core.ui.tierLabel
 import dev.dshn.core.ui.tr
@@ -179,7 +180,7 @@ fun SettingsHomeScreen(
                     SettingsRow(
                         tr("执行权限与工作目录", "Permissions & workspace"),
                         icon = Icons.Rounded.Security,
-                        subtitle = tierLabel(settings.permissionMode) + " · " + settings.defaultCwd,
+                        subtitle = tierLabel(settings.permissionMode) + " · " + acpApprovalPolicyLabel(settings.acpApprovalPolicy),
                         onClick = onOpenPermission
                     )
                     SettingsDivider()

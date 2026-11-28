@@ -3,6 +3,7 @@ package dev.dshn.feature.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
@@ -12,6 +13,7 @@ import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
+import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiChatMessage
@@ -46,6 +48,7 @@ class ChatViewModel(
     val sessionsLoading: StateFlow<Boolean> = runtimeSessionCoordinator.sessionsLoading
     val sessionsError: StateFlow<String?> = runtimeSessionCoordinator.sessionsError
     val sessionsAwaitingInput: StateFlow<Set<String>> = runtimeSessionCoordinator.sessionsAwaitingInput
+    val activeSessionApprovals: StateFlow<SessionApprovalSnapshot> = runtimeSessionCoordinator.activeSessionApprovals
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
     val nativeFastChatAvailable: Boolean get() = runtimeSessionCoordinator.nativeFastChatAvailable
@@ -77,6 +80,15 @@ class ChatViewModel(
     ) = runtimeSessionCoordinator.setConfigOption(configId, value, onResult)
 
     fun inspectActiveContext() = runtimeSessionCoordinator.inspectActiveContext()
+
+    fun setAcpApprovalPolicy(policy: AcpApprovalPolicy) = runtimeSessionCoordinator.setAcpApprovalPolicy(policy)
+
+    fun setActiveSessionTrustAll(enabled: Boolean) = runtimeSessionCoordinator.setActiveSessionTrustAll(enabled)
+
+    fun revokeActiveSessionToolApproval(toolName: String) =
+        runtimeSessionCoordinator.revokeActiveSessionToolApproval(toolName)
+
+    fun clearActiveSessionApprovals() = runtimeSessionCoordinator.clearActiveSessionApprovals()
 
     fun startRuntimeAndAttach() = runtimeSessionCoordinator.startRuntimeAndAttach()
 

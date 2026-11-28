@@ -6,6 +6,7 @@ import dev.dshn.app.acp.FastChatHandoffSelection
 import dev.dshn.app.acp.FastChatSourceMessage
 import dev.dshn.app.acp.PermissionOption
 import dev.dshn.app.acp.SurfaceHistoryFold
+import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
@@ -90,6 +91,9 @@ class RuntimeSessionCoordinator(
     private val _pendingPermission = MutableStateFlow<PendingAcpPermissionUi?>(null)
     val pendingPermission: StateFlow<PendingAcpPermissionUi?> = _pendingPermission.asStateFlow()
 
+    private val _activeSessionApprovals = MutableStateFlow(SessionApprovalSnapshot())
+    val activeSessionApprovals: StateFlow<SessionApprovalSnapshot> = _activeSessionApprovals.asStateFlow()
+
     private val _pendingQuestion = MutableStateFlow<UserQuestionRequest?>(null)
     val pendingQuestion: StateFlow<UserQuestionRequest?> = _pendingQuestion.asStateFlow()
 
@@ -147,6 +151,7 @@ class RuntimeSessionCoordinator(
     private var sessionsRefreshGen = 0
     private val pendingPermissionsBySession = LinkedHashMap<String, ArrayDeque<PendingAcpPermissionUi>>()
     private val pendingQuestionsBySession = LinkedHashMap<String, ArrayDeque<UserQuestionRequest>>()
+    private val permissionApprovalStore = AcpPermissionApprovalStore()
     private var attachedRestartCount: Int = -1
     private var currentStreamSessionId: String? = null
     private var saveApiKeyJob: Job? = null
@@ -292,6 +297,10 @@ class RuntimeSessionCoordinator(
         _streaming.value = fastChatActive || (activeSid != null && activeSid in streamingSessions)
     }
 
+    private fun syncActiveSessionApprovals() {
+        _activeSessionApprovals.value = permissionApprovalStore.snapshotForSession(_activeSessionId.value)
+    }
+
     private fun syncPendingDialogs() {
         val activeSid = _activeSessionId.value
         _pendingPermission.value = activeSid?.let { pendingPermissionsBySession[it]?.firstOrNull() }
@@ -305,6 +314,7 @@ class RuntimeSessionCoordinator(
             if (sid.isNotEmpty() && q.isNotEmpty()) awaiting.add(sid)
         }
         _sessionsAwaitingInput.value = awaiting
+        syncActiveSessionApprovals()
     }
 
     private fun detachCurrentStreamBuffers() {
@@ -435,21 +445,44 @@ class RuntimeSessionCoordinator(
                                 )
                             }
                         }.getOrDefault(emptyList())
-                        val item = PendingAcpPermissionUi(
-                            requestId = ev.requestId,
+                        val meta = permissionApprovalStore.lookupToolCall(ev.sessionId, ev.toolCallId)
+                        val resolvedToolName = meta?.toolName?.takeIf { it.isNotBlank() }
+                            ?: ev.title?.trim()?.takeIf { it.isNotBlank() }
+                        val autoOptionId = permissionApprovalStore.resolveAutoApproveOptionId(
+                            policy = settingsStore.current().acpApprovalPolicy,
                             sessionId = ev.sessionId,
-                            toolCallId = ev.toolCallId,
-                            title = ev.title,
+                            toolName = resolvedToolName,
                             options = opts
                         )
-                        pendingPermissionsBySession.getOrPut(ev.sessionId) { ArrayDeque() }.addLast(item)
-                        syncPendingDialogs()
-                        if (ev.sessionId != _activeSessionId.value) {
-                            val label = resolveSessionDisplayLabel(ev.sessionId)
-                            banner(
-                                if (label != null) t("后台对话「$label」正在等待操作确认", "Background chat \"$label\" is waiting for approval")
-                                else t("另一个对话正在等待操作确认", "Another chat is waiting for approval")
+                        if (autoOptionId != null) {
+                            scope.launch {
+                                runCatching {
+                                    runtimeController.replyPermission(ev.requestId, autoOptionId, cancelled = false)
+                                }
+                            }
+                        } else {
+                            val item = PendingAcpPermissionUi(
+                                requestId = ev.requestId,
+                                sessionId = ev.sessionId,
+                                toolCallId = ev.toolCallId,
+                                title = ev.title?.takeIf { it.isNotBlank() } ?: resolvedToolName,
+                                options = opts,
+                                toolName = resolvedToolName,
+                                actionSummary = meta?.summary.orEmpty(),
+                                commandOrTarget = meta?.commandOrTarget.orEmpty(),
+                                requestedSandboxMode = meta?.requestedSandboxMode,
+                                justification = meta?.justification,
+                                rawInputPreview = meta?.rawInputPreview.orEmpty()
                             )
+                            pendingPermissionsBySession.getOrPut(ev.sessionId) { ArrayDeque() }.addLast(item)
+                            syncPendingDialogs()
+                            if (ev.sessionId != _activeSessionId.value) {
+                                val label = resolveSessionDisplayLabel(ev.sessionId)
+                                banner(
+                                    if (label != null) t("后台对话「$label」正在等待操作确认", "Background chat \"$label\" is waiting for approval")
+                                    else t("另一个对话正在等待操作确认", "Another chat is waiting for approval")
+                                )
+                            }
                         }
                     }
                     is RuntimeCallbackEvent.QuestionRequested -> {
@@ -1020,6 +1053,7 @@ class RuntimeSessionCoordinator(
                 runtimeController.closeSession(sessionId)
                 resumedMidStream.remove(sessionId)
                 streamingSessions.remove(sessionId)
+                permissionApprovalStore.clearSession(sessionId)
                 clearPendingForSession(sessionId, cancelOnRuntime = true)
                 if (_activeSessionId.value == sessionId) {
                     clearFastChatState(cancelActive = true)
@@ -1106,6 +1140,7 @@ class RuntimeSessionCoordinator(
                         runtimeController.deleteSessionFromBridge(sessionId)
                         resumedMidStream.remove(sessionId)
                         streamingSessions.remove(sessionId)
+                        permissionApprovalStore.clearSession(sessionId)
                         clearPendingForSession(sessionId, cancelOnRuntime = true)
                         settingsStore.update { cur ->
                             cur.copy(
@@ -1792,14 +1827,128 @@ class RuntimeSessionCoordinator(
         }
     }
 
-    fun replyAcpPermission(optionId: String?, cancelled: Boolean) {
+    fun replyAcpPermission(
+        optionId: String?,
+        cancelled: Boolean,
+        grantScope: AcpApprovalGrantScope = AcpApprovalGrantScope.ONCE
+    ) {
         val req = _pendingPermission.value ?: return
         val queue = pendingPermissionsBySession[req.sessionId]
         queue?.removeAll { it.requestId == req.requestId }
         if (queue != null && queue.isEmpty()) pendingPermissionsBySession.remove(req.sessionId)
-        syncPendingDialogs()
+
+        if (!cancelled && !optionId.isNullOrBlank()) {
+            when (grantScope) {
+                AcpApprovalGrantScope.ONCE -> Unit
+                AcpApprovalGrantScope.TOOL_IN_SESSION -> {
+                    permissionApprovalStore.grantToolInSession(req.sessionId, req.toolName)
+                    if (settingsStore.current().acpApprovalPolicy == AcpApprovalPolicy.ASK_EVERY_TIME) {
+                        settingsStore.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.REMEMBER_IN_SESSION) }
+                    }
+                    val toolLabel = req.toolName?.takeIf { it.isNotBlank() } ?: t("该工具", "this tool")
+                    banner(t("本对话已免确认「$toolLabel」", "Auto-allowing \"$toolLabel\" in this chat"))
+                }
+                AcpApprovalGrantScope.ALL_IN_SESSION -> {
+                    permissionApprovalStore.grantSessionAll(req.sessionId)
+                    if (settingsStore.current().acpApprovalPolicy == AcpApprovalPolicy.ASK_EVERY_TIME) {
+                        settingsStore.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.REMEMBER_IN_SESSION) }
+                    }
+                    banner(t("本对话已开启免确认授权", "Auto-allowing actions in this chat"))
+                }
+                AcpApprovalGrantScope.ALWAYS_ALL_CHATS -> {
+                    settingsStore.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.AUTO_APPROVE_ALL) }
+                    banner(t("已开启全局自动授权，后续操作不再弹窗", "Auto-approval enabled for all chats"))
+                }
+            }
+        }
+
         scope.launch {
-            runtimeController.replyPermission(req.requestId, optionId.orEmpty(), cancelled)
+            runCatching { runtimeController.replyPermission(req.requestId, optionId.orEmpty(), cancelled) }
+        }
+        drainAutoApprovablePendingPermissions()
+        syncPendingDialogs()
+    }
+
+    fun setAcpApprovalPolicy(policy: AcpApprovalPolicy, notify: Boolean = true) {
+        val changed = settingsStore.current().acpApprovalPolicy != policy
+        if (changed) {
+            settingsStore.update { it.copy(acpApprovalPolicy = policy) }
+        }
+        if (policy == AcpApprovalPolicy.ASK_EVERY_TIME) {
+            permissionApprovalStore.clearAllGrants()
+        }
+        drainAutoApprovablePendingPermissions()
+        syncPendingDialogs()
+        if (notify && changed) {
+            val msg = when (policy) {
+                AcpApprovalPolicy.REMEMBER_IN_SESSION -> t("已设为：授权后本对话免重复确认", "Approval policy: remember per chat")
+                AcpApprovalPolicy.AUTO_APPROVE_ALL -> t("已设为：全局自动允许（不再弹窗）", "Approval policy: auto-allow all")
+                AcpApprovalPolicy.ASK_EVERY_TIME -> t("已设为：每次操作都弹窗确认", "Approval policy: ask every time")
+            }
+            banner(msg)
+        }
+    }
+
+    fun setActiveSessionTrustAll(enabled: Boolean) {
+        val sid = _activeSessionId.value ?: return
+        if (enabled) {
+            permissionApprovalStore.grantSessionAll(sid)
+            if (settingsStore.current().acpApprovalPolicy == AcpApprovalPolicy.ASK_EVERY_TIME) {
+                settingsStore.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.REMEMBER_IN_SESSION) }
+            }
+            banner(t("本对话已开启免确认授权", "Auto-allowing actions in this chat"))
+        } else {
+            permissionApprovalStore.revokeSessionAll(sid)
+            if (settingsStore.current().acpApprovalPolicy == AcpApprovalPolicy.AUTO_APPROVE_ALL) {
+                settingsStore.update { it.copy(acpApprovalPolicy = AcpApprovalPolicy.REMEMBER_IN_SESSION) }
+            }
+            banner(t("本对话已恢复按需确认", "Restored approval prompts for this chat"))
+        }
+        drainAutoApprovablePendingPermissions()
+        syncPendingDialogs()
+    }
+
+    fun revokeActiveSessionToolApproval(toolName: String) {
+        val sid = _activeSessionId.value ?: return
+        permissionApprovalStore.revokeToolInSession(sid, toolName)
+        syncActiveSessionApprovals()
+    }
+
+    fun clearActiveSessionApprovals() {
+        val sid = _activeSessionId.value ?: return
+        permissionApprovalStore.clearSessionGrants(sid)
+        syncActiveSessionApprovals()
+        banner(t("已清除本对话的免确认授权", "Cleared remembered approvals for this chat"))
+    }
+
+    private fun drainAutoApprovablePendingPermissions() {
+        val policy = settingsStore.current().acpApprovalPolicy
+        val autoApproved = mutableListOf<Pair<String, String>>()
+        val mapIter = pendingPermissionsBySession.entries.iterator()
+        while (mapIter.hasNext()) {
+            val (sid, queue) = mapIter.next()
+            val qIter = queue.iterator()
+            while (qIter.hasNext()) {
+                val pending = qIter.next()
+                val optId = permissionApprovalStore.resolveAutoApproveOptionId(
+                    policy = policy,
+                    sessionId = sid,
+                    toolName = pending.toolName,
+                    options = pending.options
+                )
+                if (optId != null) {
+                    qIter.remove()
+                    autoApproved += pending.requestId to optId
+                }
+            }
+            if (queue.isEmpty()) mapIter.remove()
+        }
+        if (autoApproved.isNotEmpty()) {
+            scope.launch {
+                for ((reqId, optId) in autoApproved) {
+                    runCatching { runtimeController.replyPermission(reqId, optId, cancelled = false) }
+                }
+            }
         }
     }
 
@@ -1834,11 +1983,23 @@ class RuntimeSessionCoordinator(
 
     private fun handleSessionUpdateJson(sessionId: String, jsonText: String) {
         val activeSid = _activeSessionId.value
+        val u = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return
+        val type = u["type"]?.jsonPrimitive?.contentOrNull
+        // Record tool_call metadata for EVERY session (including background chats) so any subsequent
+        // ACP session/request_permission (which only carries toolCallId) resolves its real tool name & args.
+        if (type == "tool_call") {
+            val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val title = u["title"]?.jsonPrimitive?.contentOrNull
+            permissionApprovalStore.recordToolCall(
+                sessionId = sessionId.ifBlank { activeSid.orEmpty() },
+                toolCallId = id,
+                title = title,
+                rawInput = u["rawInput"]
+            )
+        }
         if (sessionId.isNotEmpty() && activeSid != null && sessionId != activeSid) {
             return
         }
-        val u = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return
-        val type = u["type"]?.jsonPrimitive?.contentOrNull
         if (type in setOf("agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update") &&
             currentAssistantMsgId == null && activeSid != null && activeSid in streamingSessions
         ) {

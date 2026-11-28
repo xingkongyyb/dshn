@@ -18,7 +18,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GppGood
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.PermissionTier
 
 data class EnvCheckUi(
@@ -306,8 +310,8 @@ private fun tierDescription(tier: PermissionTier): String = when (tier) {
         "Can read files only — no edits, no commands. Good for reviewing and explaining."
     )
     PermissionTier.WORKSPACE_WRITE -> tr(
-        "可以在工作目录中读写文件，写入前会征求你的同意。此设备内核不支持 Landlock 沙箱，所以 bash 命令不可用。",
-        "Can read and write files in the workspace with your approval. Bash is unavailable because this kernel lacks Landlock sandboxing."
+        "可以在工作目录中读写文件；超出范围或执行 bash 命令时会请求你授权，授权后可选择本对话免重复弹窗。",
+        "Can read and write files in the workspace. Escalated actions or bash commands ask for approval once and can be remembered per chat."
     )
     PermissionTier.DANGER_FULL_ACCESS -> tr(
         "可以在容器里直接运行 bash 命令，能完成大多数编程任务。容器不是安全沙箱，请只交给它你信任的任务。",
@@ -359,6 +363,87 @@ fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> 
                         Spacer(Modifier.height(4.dp))
                         Text(
                             tierDescription(tier),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun acpApprovalPolicyLabel(policy: AcpApprovalPolicy): String = when (policy) {
+    AcpApprovalPolicy.REMEMBER_IN_SESSION -> tr("本对话授权后免确认", "Remember per chat")
+    AcpApprovalPolicy.AUTO_APPROVE_ALL -> tr("始终自动允许", "Auto-allow all")
+    AcpApprovalPolicy.ASK_EVERY_TIME -> tr("每次都弹窗确认", "Ask every time")
+}
+
+@Composable
+private fun acpApprovalPolicyDescription(policy: AcpApprovalPolicy): String = when (policy) {
+    AcpApprovalPolicy.REMEMBER_IN_SESSION -> tr(
+        "首次请求操作时弹窗，你可以一键选择「本对话免确认」或「仅允许该工具」，之后不再重复弹窗。",
+        "Prompts once, then lets you trust the tool or the whole chat so you aren't interrupted repeatedly."
+    )
+    AcpApprovalPolicy.AUTO_APPROVE_ALL -> tr(
+        "跳过工具执行授权弹窗，DSH 请求操作时自动放行，适合连续编码与自动化任务。",
+        "Skips tool permission prompts and auto-approves requests immediately — ideal for continuous coding tasks."
+    )
+    AcpApprovalPolicy.ASK_EVERY_TIME -> tr(
+        "最严格模式：不记住历史授权，每次工具提权或敏感调用都弹出确认框。",
+        "Strictest mode: never remembers prior grants; every tool approval request prompts again."
+    )
+}
+
+/** Selectable cards for the ACP tool approval prompt policy. */
+@Composable
+fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPolicy) -> Unit) {
+    val semantic = LocalDshnColors.current
+    val order = listOf(
+        AcpApprovalPolicy.REMEMBER_IN_SESSION,
+        AcpApprovalPolicy.AUTO_APPROVE_ALL,
+        AcpApprovalPolicy.ASK_EVERY_TIME
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (policy in order) {
+            val isSel = selected == policy
+            val isAuto = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL
+            val accent = if (isAuto) semantic.warning else MaterialTheme.colorScheme.primary
+            Surface(
+                onClick = { onSelect(policy) },
+                shape = RoundedCornerShape(18.dp),
+                color = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("acp_approval_policy_${policy.name.lowercase()}")
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    RadioButton(selected = isSel, onClick = null, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when (policy) {
+                                    AcpApprovalPolicy.REMEMBER_IN_SESSION -> Icons.Rounded.GppGood
+                                    AcpApprovalPolicy.AUTO_APPROVE_ALL -> Icons.Rounded.FlashOn
+                                    AcpApprovalPolicy.ASK_EVERY_TIME -> Icons.Rounded.Shield
+                                },
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(acpApprovalPolicyLabel(policy), style = MaterialTheme.typography.titleMedium)
+                            if (policy == AcpApprovalPolicy.REMEMBER_IN_SESSION) {
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(tr("推荐", "Recommended"), PillTone.INFO)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            acpApprovalPolicyDescription(policy),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

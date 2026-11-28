@@ -141,7 +141,9 @@ class MainActivity : ComponentActivity() {
                     AcpPermissionDialog(
                         req = req,
                         sessionLabel = appVm.resolveSessionDisplayLabel(req.sessionId),
-                        onSelect = { optId -> appVm.replyAcpPermission(optId, cancelled = false) },
+                        onSelect = { optId, grantScope ->
+                            appVm.replyAcpPermission(optId, cancelled = false, grantScope = grantScope)
+                        },
                         onCancel = { appVm.replyAcpPermission(null, cancelled = true) }
                     )
                 }
@@ -149,7 +151,7 @@ class MainActivity : ComponentActivity() {
                 pendingBridgeConfirm?.let { req ->
                     DeviceBridgeConfirmDialog(
                         req = req,
-                        onDecision = { allow -> appVm.respondBridgeConfirmation(allow) }
+                        onDecision = { decision -> appVm.respondBridgeConfirmation(decision) }
                     )
                 }
 

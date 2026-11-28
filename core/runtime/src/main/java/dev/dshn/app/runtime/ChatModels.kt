@@ -28,5 +28,11 @@ data class PendingAcpPermissionUi(
     val sessionId: String,
     val toolCallId: String?,
     val title: String?,
-    val options: List<PermissionOption>
+    val options: List<PermissionOption>,
+    val toolName: String? = null,
+    val actionSummary: String = "",
+    val commandOrTarget: String = "",
+    val requestedSandboxMode: String? = null,
+    val justification: String? = null,
+    val rawInputPreview: String = ""
 )

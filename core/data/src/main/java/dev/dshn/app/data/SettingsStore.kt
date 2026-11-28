@@ -21,6 +21,16 @@ enum class PermissionTier(val envValue: String, val displayName: String) {
 }
 
 @Serializable
+enum class AcpApprovalPolicy {
+    /** Ask once, then remember per-tool or per-chat grants without repeated popups (default). */
+    REMEMBER_IN_SESSION,
+    /** Automatically approve ACP tool permission requests without showing popups. */
+    AUTO_APPROVE_ALL,
+    /** Ask for confirmation on every ACP tool permission request. */
+    ASK_EVERY_TIME
+}
+
+@Serializable
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
 @Serializable
@@ -54,6 +64,7 @@ fun resolveIsZhLocale(mode: AppLocaleMode): Boolean = when (mode) {
 @Serializable
 data class AppSettings(
     val permissionMode: PermissionTier = PermissionTier.WORKSPACE_WRITE,
+    val acpApprovalPolicy: AcpApprovalPolicy = AcpApprovalPolicy.REMEMBER_IN_SESSION,
     val selectedModel: String = "deepseek-flash",
     val reasoningEffort: String = "medium",
     val extraWorkspaceBindHostPath: String? = null,

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.dshn.app.bridge.AdbIdentitySummary
+import dev.dshn.app.bridge.BridgeSessionApprovalSnapshot
 import dev.dshn.app.bridge.DeviceBridgeMcpServer
 import dev.dshn.app.bridge.DiscoveredAdbEndpoint
 import dev.dshn.app.bridge.DshnAccessibilityService
@@ -71,6 +72,8 @@ class DeviceBridgeViewModel(
     val rootAuthState: StateFlow<RootAuthState> = rootAuthManager.state
     val virtualDisplayState: StateFlow<VirtualDisplayUiState> = virtualDisplayController.state
     val virtualDisplayFrame: StateFlow<VirtualFrameSnapshot?> = virtualDisplayController.latestFrame
+    val bridgeSessionApprovals: StateFlow<BridgeSessionApprovalSnapshot> =
+        deviceBridgeServer.confirmationBroker.sessionApprovals
 
     private val _adbIdentity = MutableStateFlow<AdbIdentitySummary?>(null)
     val adbIdentity: StateFlow<AdbIdentitySummary?> = _adbIdentity.asStateFlow()
@@ -101,6 +104,7 @@ class DeviceBridgeViewModel(
         if (enabled) {
             updateSettings { it.copy(bridgeEnabled = true) }
         } else {
+            deviceBridgeServer.confirmationBroker.clearSessionApprovals()
             viewModelScope.launch { virtualDisplayController.close("Master Device Bridge turned off") }
             updateSettings {
                 it.copy(
@@ -113,6 +117,14 @@ class DeviceBridgeViewModel(
                 )
             }
         }
+    }
+
+    fun clearBridgeSessionApprovals() {
+        deviceBridgeServer.confirmationBroker.clearSessionApprovals()
+        statusBannerBus.showLocalized(
+            "已重置本次运行的设备免确认授权",
+            "Cleared remembered device confirmations for this session"
+        )
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -175,6 +187,7 @@ class DeviceBridgeViewModel(
         // HostRootShellSession and TerminalViewModel both observe rootAuthManager.state
         // and automatically terminate the root shell / switch back to container Ubuntu.
         rootAuthManager.revokeAuthorization("Locked via Lock All Device Bridge Switches")
+        deviceBridgeServer.confirmationBroker.clearSessionApprovals()
         viewModelScope.launch { virtualDisplayController.close("Locked all Device Bridge switches") }
         updateSettings {
             it.copy(
@@ -246,6 +259,7 @@ class DeviceBridgeViewModel(
         rootAuthJob = null
         _rootAuthorizing.value = false
         rootAuthManager.revokeAuthorization("Revoked by user")
+        deviceBridgeServer.confirmationBroker.clearSessionApprovals()
         updateSettings { it.copy(allowRootBridge = false) }
         refreshAuditEntries()
         statusBannerBus.showLocalized(
