@@ -1,6 +1,11 @@
 package dev.dshn.feature.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -49,6 +55,7 @@ import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
+import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusDot
 import dev.dshn.core.ui.tr
@@ -93,7 +100,13 @@ fun ChatScreen(
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
     val activeCwd by vm.activeCwd.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val pendingImages by vm.pendingImages.collectAsStateWithLifecycle()
+    val attachingImage by vm.attachingImage.collectAsStateWithLifecycle()
+    val voiceState by vm.voiceState.collectAsStateWithLifecycle()
+    val lastCompletedAssistant by vm.lastCompletedAssistantMessage.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val isZh = LocalIsZh.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
@@ -102,6 +115,57 @@ fun ChatScreen(
     var showDirDialog by remember { mutableStateOf(false) }
     var pendingEditDraft by remember { mutableStateOf<String?>(null) }
     var scrollToBottomNonce by remember { mutableIntStateOf(0) }
+    var pendingVoiceAction by remember { mutableStateOf<String?>(null) }
+    var lastAutoReadMsgId by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.attachImagesFromUris(context, uris)
+        }
+    }
+
+    val recordAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingVoiceAction
+        pendingVoiceAction = null
+        if (granted) {
+            if (action == "system") {
+                vm.startSystemSpeechDictation(isZh) { text ->
+                    input = if (input.isBlank()) text else "$input $text"
+                }
+            } else {
+                vm.startVoiceRecording()
+            }
+        }
+    }
+
+    fun requestVoiceWithPermission(mode: String) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (mode == "system") {
+                vm.startSystemSpeechDictation(isZh) { text ->
+                    input = if (input.isBlank()) text else "$input $text"
+                }
+            } else {
+                vm.startVoiceRecording()
+            }
+        } else {
+            pendingVoiceAction = mode
+            recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(lastCompletedAssistant, voiceState.autoReadAloud) {
+        val pair = lastCompletedAssistant ?: return@LaunchedEffect
+        if (voiceState.autoReadAloud && pair.first != lastAutoReadMsgId && pair.second.isNotBlank()) {
+            lastAutoReadMsgId = pair.first
+            vm.speakMessage(pair.first, pair.second, isZh)
+        }
+    }
 
     LaunchedEffect(sessionId) {
         val prev = lastDraftSessionId
@@ -249,6 +313,8 @@ fun ChatScreen(
                             messages = messages,
                             streaming = streaming,
                             canChat = canChat,
+                            speakingMessageId = voiceState.speakingMessageId,
+                            speakingLoading = voiceState.speakingLoading,
                             scrollToBottomNonce = scrollToBottomNonce,
                             onCopy = { vm.copyToClipboard("message", it) },
                             onRegenerate = { vm.retryLastPrompt() },
@@ -258,6 +324,9 @@ fun ChatScreen(
                                 } else {
                                     input = text
                                 }
+                            },
+                            onToggleReadAloud = { msgId, text ->
+                                vm.toggleReadAloud(msgId, text, isZh)
                             }
                         )
                     }
@@ -273,8 +342,24 @@ fun ChatScreen(
                     onHeight = onComposerHeight,
                     value = input,
                     onValueChange = { input = it },
+                    pendingImages = pendingImages,
+                    attachingImage = attachingImage,
+                    voiceState = voiceState,
+                    onPickImages = { imagePicker.launch(arrayOf("image/*")) },
+                    onRemoveImage = { vm.removePendingImage(it) },
+                    onStartVoiceRecording = { requestVoiceWithPermission("cloud") },
+                    onStopVoiceAndTranscribe = {
+                        vm.stopVoiceRecordingAndTranscribe { transcript ->
+                            input = if (input.isBlank()) transcript else "$input $transcript"
+                        }
+                    },
+                    onCancelVoiceRecording = { vm.cancelVoiceRecording() },
+                    onStartSystemDictation = { requestVoiceWithPermission("system") },
+                    onSetTtsVoice = { vm.setTtsVoice(it) },
+                    onSetAutoReadAloud = { vm.setAutoReadAloud(it) },
+                    onStopSpeaking = { vm.stopSpeaking() },
                     enabled = !readOnly,
-                    canSend = canChat && input.isNotBlank(),
+                    canSend = canChat && (input.isNotBlank() || pendingImages.isNotEmpty()),
                     streaming = streaming,
                     readOnly = readOnly,
                     sessionAttached = sessionAttached,
@@ -295,7 +380,7 @@ fun ChatScreen(
                     onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
                     configKey = sessionId,
                     onSend = {
-                        if (vm.sendPromptOrCommand(input)) {
+                        if (vm.sendPromptOrCommand(input, pendingImages)) {
                             input = ""
                             sessionId?.let { draftsBySession.remove(it) }
                             scrollToBottomNonce++

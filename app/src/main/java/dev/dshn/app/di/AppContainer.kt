@@ -21,6 +21,7 @@ import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.RuntimeController
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.TerminalPtySession
+import dev.dshn.app.runtime.VoiceManager
 import dev.dshn.app.security.AuditLogger
 import dev.dshn.feature.bridge.DeviceBridgeViewModel
 import dev.dshn.feature.chat.ChatViewModel
@@ -98,6 +99,15 @@ class AppContainer(application: Application) {
         scope = appScope
     )
 
+    val voiceManager: VoiceManager = VoiceManager(
+        context = application,
+        runtimeController = runtimeController,
+        containerLauncher = containerLauncher,
+        settingsStore = settingsStore,
+        statusBannerBus = statusBannerBus,
+        scope = appScope
+    )
+
     /**
      * Re-evaluates whether the first-run setup wizard is required using the latest persisted
      * settings, API key state, and rootfs readiness. Called on every Activity launch so finishing
@@ -135,7 +145,9 @@ class AppContainer(application: Application) {
         settingsStore = settingsStore,
         runtimeSessionCoordinator = runtimeSessionCoordinator,
         environmentCoordinator = environmentCoordinator,
-        clipboardHelper = clipboardHelper
+        voiceManager = voiceManager,
+        clipboardHelper = clipboardHelper,
+        statusBannerBus = statusBannerBus
     )
 
     val terminalViewModelFactory: ViewModelProvider.Factory = TerminalViewModel.Factory(

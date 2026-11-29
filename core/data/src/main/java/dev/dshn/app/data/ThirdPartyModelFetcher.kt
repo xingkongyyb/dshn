@@ -171,15 +171,22 @@ object ThirdPartyModelFetcher {
             "output_token_limit",
             "outputTokenLimit"
         )
-        val supportsImage = detectSupportsImage(obj)
+        val supportsImage = detectModality(obj, "image", flagKeys = listOf("vision", "supports_vision"))
+        val supportsAudio = detectModality(obj, "audio", flagKeys = listOf("audio", "supports_audio"))
+        val supportsReasoning = detectBooleanFlag(obj, "reasoning", "supports_reasoning", "thinking")
 
-        return ThirdPartyModelEntry(
-            id = rawId,
-            name = displayName,
-            enabled = false,
-            contextWindow = contextWindow,
-            maxTokens = maxTokens,
-            supportsImage = supportsImage
+        return ModelCapabilityCatalog.enrichFetchedModel(
+            ThirdPartyModelEntry(
+                id = rawId,
+                name = displayName,
+                enabled = false,
+                contextWindow = contextWindow,
+                maxTokens = maxTokens,
+                supportsTools = true,
+                supportsImage = supportsImage,
+                supportsAudio = supportsAudio,
+                supportsReasoning = supportsReasoning
+            )
         )
     }
 
@@ -191,9 +198,19 @@ object ThirdPartyModelFetcher {
         return null
     }
 
-    private fun detectSupportsImage(obj: JsonObject): Boolean {
-        val visionFlag = runCatching { obj["vision"]?.jsonPrimitive?.booleanOrNull }.getOrNull()
-        if (visionFlag == true) return true
+    private fun detectBooleanFlag(obj: JsonObject, vararg keys: String): Boolean {
+        for (k in keys) {
+            val v = runCatching { obj[k]?.jsonPrimitive?.booleanOrNull }.getOrNull()
+            if (v == true) return true
+        }
+        return false
+    }
+
+    private fun detectModality(obj: JsonObject, modality: String, flagKeys: List<String>): Boolean {
+        for (k in flagKeys) {
+            val flag = runCatching { obj[k]?.jsonPrimitive?.booleanOrNull }.getOrNull()
+            if (flag == true) return true
+        }
         val modalities = runCatching {
             obj["input_modalities"]?.jsonArray
                 ?: obj["input"]?.jsonArray
@@ -201,7 +218,7 @@ object ThirdPartyModelFetcher {
         }.getOrNull()
         if (modalities != null) {
             return modalities.any {
-                runCatching { it.jsonPrimitive.contentOrNull?.equals("image", ignoreCase = true) == true }
+                runCatching { it.jsonPrimitive.contentOrNull?.equals(modality, ignoreCase = true) == true }
                     .getOrDefault(false)
             }
         }
@@ -230,9 +247,16 @@ object ThirdPartyModelFetcher {
                 f.copy(
                     name = if (prev.name != prev.id && prev.name.isNotBlank()) prev.name else f.name,
                     enabled = prev.enabled,
-                    contextWindow = f.contextWindow ?: prev.contextWindow,
-                    maxTokens = f.maxTokens ?: prev.maxTokens,
-                    supportsImage = f.supportsImage || prev.supportsImage
+                    contextWindow = prev.contextWindow ?: f.contextWindow,
+                    maxTokens = prev.maxTokens ?: f.maxTokens,
+                    supportsTools = prev.supportsTools,
+                    supportsImage = prev.supportsImage || f.supportsImage,
+                    supportsAudio = prev.supportsAudio || f.supportsAudio,
+                    supportsReasoning = prev.supportsReasoning || f.supportsReasoning,
+                    compatMaxTokensField = prev.compatMaxTokensField,
+                    compatSupportsStrictMode = prev.compatSupportsStrictMode,
+                    compatSupportsDeveloperRole = prev.compatSupportsDeveloperRole,
+                    compatSupportsStore = prev.compatSupportsStore
                 )
             } else {
                 f.copy(enabled = autoEnableNew)

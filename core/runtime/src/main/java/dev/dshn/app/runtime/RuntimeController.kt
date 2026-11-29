@@ -254,8 +254,31 @@ class RuntimeController(
         json.parseToJsonElement(raw).jsonObject
     }
 
+    suspend fun getSpeechStatusFromBridge(): JsonObject = withContext(Dispatchers.IO) {
+        val raw = requireService().getSpeechStatusFromBridge()
+        json.parseToJsonElement(raw).jsonObject
+    }
+
+    suspend fun transcribeSpeechFromBridge(wavContainerPath: String, language: String = "auto"): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().transcribeSpeechFromBridge(wavContainerPath, language)
+            json.parseToJsonElement(raw).jsonObject
+        }
+
+    suspend fun synthesizeSpeechFromBridge(text: String, voice: String, outContainerPath: String): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().synthesizeSpeechFromBridge(text, voice, outContainerPath)
+            json.parseToJsonElement(raw).jsonObject
+        }
+
     suspend fun sendPrompt(requestId: String, sessionId: String, text: String) = withContext(Dispatchers.IO) {
         requireService().sendPrompt(requestId, sessionId, text)
+    }
+
+    suspend fun sendPromptBlocks(requestId: String, sessionId: String, blocksJson: String) = withContext(Dispatchers.IO) {
+        val xferDir = java.io.File(context.filesDir, "runtime/ipc-xfer").apply { mkdirs() }
+        val encoded = LargePayloadXfer.encode(xferDir, "prompt", blocksJson)
+        requireService().sendPromptBlocks(requestId, sessionId, encoded)
     }
 
     suspend fun cancelPrompt(sessionId: String) = withContext(Dispatchers.IO) {

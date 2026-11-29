@@ -13,6 +13,10 @@ import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.AppThemeMode
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.data.ClipboardHelper
+import dev.dshn.app.data.DEEPSEEK_DEFAULT_VISION_MODEL_ID
+import dev.dshn.app.data.ModelCapabilityCatalog
+import dev.dshn.app.data.ModelConfigTestReport
+import dev.dshn.app.data.ModelConfigTester
 import dev.dshn.app.data.PermissionTier
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
@@ -26,6 +30,7 @@ import dev.dshn.app.runtime.DeepSeekAccountUiState
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
+import dev.dshn.app.runtime.GitPluginImporter
 import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginsListSnapshot
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
@@ -43,6 +48,18 @@ data class ThirdPartyFetchUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val lastFetchedCount: Int? = null
+)
+
+data class ModelTestUiState(
+    val open: Boolean = false,
+    val running: Boolean = false,
+    val targetProviderId: String? = null, // null = official DeepSeek API Key
+    val targetLabel: String = "",
+    val modelId: String = "",
+    val testTools: Boolean = true,
+    val testVision: Boolean = false,
+    val testAudio: Boolean = false,
+    val report: ModelConfigTestReport? = null
 )
 
 class SettingsViewModel(
@@ -79,6 +96,9 @@ class SettingsViewModel(
 
     private val _thirdPartyFetchStates = MutableStateFlow<Map<String, ThirdPartyFetchUiState>>(emptyMap())
     val thirdPartyFetchStates: StateFlow<Map<String, ThirdPartyFetchUiState>> = _thirdPartyFetchStates.asStateFlow()
+
+    private val _modelTestState = MutableStateFlow(ModelTestUiState())
+    val modelTestState: StateFlow<ModelTestUiState> = _modelTestState.asStateFlow()
 
     fun onSettingsHomeEntered() {
         environmentCoordinator.refreshManifestOnly()
@@ -369,17 +389,24 @@ class SettingsViewModel(
                         val existing = p.models.firstOrNull { it.id == cleanId }
                         val nextModels = if (existing != null) {
                             p.models.map { m ->
-                                if (m.id == cleanId) m.copy(enabled = true, supportsImage = m.supportsImage || supportsImage) else m
+                                if (m.id == cleanId) {
+                                    ModelCapabilityCatalog.enrichFetchedModel(
+                                        m.copy(enabled = true, supportsImage = m.supportsImage || supportsImage)
+                                    )
+                                } else {
+                                    m
+                                }
                             }
                         } else {
-                            listOf(
+                            val enriched = ModelCapabilityCatalog.enrichFetchedModel(
                                 ThirdPartyModelEntry(
                                     id = cleanId,
                                     name = cleanId,
                                     enabled = true,
                                     supportsImage = supportsImage
                                 )
-                            ) + p.models
+                            )
+                            listOf(enriched) + p.models
                         }
                         p.copy(models = nextModels)
                     }
@@ -390,6 +417,32 @@ class SettingsViewModel(
         runtimeSessionCoordinator.syncModelProvidersAfterEdit(
             triggerRestartHintIfRunning = true,
             autoStartIfStopped = true
+        )
+    }
+
+    fun updateThirdPartyModel(providerId: String, updated: ThirdPartyModelEntry) {
+        val cleanId = updated.id.trim()
+        if (cleanId.isEmpty()) return
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else p.copy(
+                        models = p.models.map { m ->
+                            if (m.id == cleanId) updated.copy(id = cleanId, name = updated.name.trim().ifEmpty { cleanId })
+                            else m
+                        }
+                    )
+                }
+            )
+        }
+        statusBannerBus.showLocalized(
+            "已更新模型 $cleanId 的上下文与工具/多模态配置",
+            "Updated context, tools & modality settings for $cleanId"
+        )
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = updated.enabled
         )
     }
 
@@ -410,6 +463,138 @@ class SettingsViewModel(
             triggerRestartHintIfRunning = true,
             autoStartIfStopped = true
         )
+    }
+
+    // --- Model Configuration Tester Tool ---
+
+    fun openModelTesterForOfficial(modelId: String = DEEPSEEK_DEFAULT_VISION_MODEL_ID) {
+        val cleanModel = modelId.trim().ifEmpty { DEEPSEEK_DEFAULT_VISION_MODEL_ID }
+        _modelTestState.value = ModelTestUiState(
+            open = true,
+            running = false,
+            targetProviderId = null,
+            targetLabel = "DeepSeek Official API",
+            modelId = cleanModel,
+            testTools = true,
+            testVision = cleanModel.contains("flash", ignoreCase = true),
+            testAudio = true,
+            report = null
+        )
+        runCurrentModelTest()
+    }
+
+    fun openModelTesterForThirdParty(providerId: String, modelId: String? = null) {
+        val provider = settingsStore.current().thirdPartyProviders.firstOrNull { it.id == providerId } ?: return
+        val chosen = provider.models.firstOrNull { it.id == modelId }
+            ?: provider.enabledModels().firstOrNull()
+            ?: provider.models.firstOrNull()
+        val targetModelId = chosen?.id ?: modelId.orEmpty()
+        _modelTestState.value = ModelTestUiState(
+            open = true,
+            running = false,
+            targetProviderId = provider.id,
+            targetLabel = provider.displayName,
+            modelId = targetModelId,
+            testTools = chosen?.supportsTools ?: true,
+            testVision = chosen?.supportsImage ?: false,
+            testAudio = chosen?.supportsAudio ?: false,
+            report = null
+        )
+        if (targetModelId.isNotBlank()) {
+            runCurrentModelTest()
+        }
+    }
+
+    fun updateModelTestOptions(
+        modelId: String? = null,
+        testTools: Boolean? = null,
+        testVision: Boolean? = null,
+        testAudio: Boolean? = null
+    ) {
+        val cur = _modelTestState.value
+        _modelTestState.value = cur.copy(
+            modelId = modelId ?: cur.modelId,
+            testTools = testTools ?: cur.testTools,
+            testVision = testVision ?: cur.testVision,
+            testAudio = testAudio ?: cur.testAudio
+        )
+    }
+
+    fun runCurrentModelTest() {
+        val cur = _modelTestState.value
+        if (cur.running) return
+        _modelTestState.value = cur.copy(running = true, report = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = if (cur.targetProviderId == null) {
+                val baseUrl = settingsStore.current().deepseekBaseUrl?.takeIf { it.isNotBlank() }
+                    ?: "https://api.deepseek.com"
+                val key = settingsStore.getApiKey().orEmpty()
+                val m = ModelCapabilityCatalog.enrichFetchedModel(
+                    ThirdPartyModelEntry(
+                        id = cur.modelId.trim().ifEmpty { DEEPSEEK_DEFAULT_VISION_MODEL_ID },
+                        supportsImage = cur.testVision,
+                        supportsAudio = cur.testAudio,
+                        supportsTools = cur.testTools
+                    )
+                )
+                ModelConfigTester.testOpenAiCompatibleModel(
+                    targetLabel = cur.targetLabel,
+                    baseUrl = baseUrl,
+                    apiKey = key,
+                    model = m,
+                    testTools = cur.testTools,
+                    testVision = cur.testVision,
+                    testAudio = cur.testAudio,
+                    isDeepSeekOfficial = true
+                )
+            } else {
+                val provider = settingsStore.current().thirdPartyProviders
+                    .firstOrNull { it.id == cur.targetProviderId }
+                val key = settingsStore.getThirdPartyApiKey(cur.targetProviderId).orEmpty()
+                val entry = provider?.models?.firstOrNull { it.id == cur.modelId.trim() }
+                    ?: ModelCapabilityCatalog.enrichFetchedModel(
+                        ThirdPartyModelEntry(
+                            id = cur.modelId.trim(),
+                            supportsTools = cur.testTools,
+                            supportsImage = cur.testVision,
+                            supportsAudio = cur.testAudio
+                        )
+                    )
+                ModelConfigTester.testOpenAiCompatibleModel(
+                    targetLabel = provider?.displayName ?: cur.targetLabel,
+                    baseUrl = provider?.baseUrl.orEmpty(),
+                    apiKey = key,
+                    model = entry,
+                    testTools = cur.testTools,
+                    testVision = cur.testVision,
+                    testAudio = cur.testAudio,
+                    isDeepSeekOfficial = false
+                )
+            }
+            _modelTestState.value = _modelTestState.value.copy(running = false, report = report)
+        }
+    }
+
+    fun applyModelTestSuggestedPatch() {
+        val cur = _modelTestState.value
+        val providerId = cur.targetProviderId ?: return
+        val patch = cur.report?.suggestedPatch ?: return
+        val modelId = cur.report.modelId
+        val provider = settingsStore.current().thirdPartyProviders.firstOrNull { it.id == providerId } ?: return
+        val existing = provider.models.firstOrNull { it.id == modelId } ?: return
+        val updated = existing.copy(
+            supportsTools = patch.supportsTools ?: existing.supportsTools,
+            supportsImage = patch.supportsImage ?: existing.supportsImage,
+            supportsAudio = patch.supportsAudio ?: existing.supportsAudio,
+            compatMaxTokensField = patch.compatMaxTokensField ?: existing.compatMaxTokensField,
+            compatSupportsStrictMode = patch.compatSupportsStrictMode ?: existing.compatSupportsStrictMode,
+            compatSupportsDeveloperRole = patch.compatSupportsDeveloperRole ?: existing.compatSupportsDeveloperRole
+        )
+        updateThirdPartyModel(providerId, updated)
+    }
+
+    fun dismissModelTester() {
+        _modelTestState.value = ModelTestUiState(open = false)
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -527,7 +712,64 @@ class SettingsViewModel(
     }
 
     fun installPlugin(spec: String, onCompleted: (Boolean) -> Unit = {}) {
-        runtimeSessionCoordinator.installPlugin(spec, onCompleted)
+        val trimmed = spec.trim()
+        if (GitPluginImporter.looksLikeGitUrl(trimmed)) {
+            importGitPlugin(url = trimmed, onCompleted = onCompleted)
+            return
+        }
+        runtimeSessionCoordinator.installPlugin(trimmed, onCompleted)
+    }
+
+    fun importGitPlugin(
+        url: String,
+        ref: String = "",
+        subdir: String = "",
+        accessToken: String = "",
+        onCompleted: (Boolean) -> Unit = {}
+    ) {
+        if (!environmentCoordinator.isRootfsReady()) {
+            statusBannerBus.showLocalized(
+                "运行环境尚未准备好，请先完成环境初始化",
+                "Runtime environment is not ready yet"
+            )
+            onCompleted(false)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            statusBannerBus.showLocalized(
+                "正在从 Git 仓库拉取插件包（无需容器内 git）…",
+                "Downloading plugin from Git repository…"
+            )
+            val staged = GitPluginImporter.stageFromGitSpec(
+                rootfs = environmentCoordinator.rootfsDir,
+                rawUrl = url,
+                ref = ref,
+                subdir = subdir,
+                accessToken = accessToken
+            )
+            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+            staged.fold(
+                onSuccess = { item ->
+                    runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            if (!ok) {
+                                LocalPluginImporter.deleteStagedArtifact(item)
+                            }
+                            _localPluginStagingBytes.value =
+                                LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                        }
+                        onCompleted(ok)
+                    }
+                },
+                onFailure = { err ->
+                    statusBannerBus.showLocalized(
+                        "Git 插件导入失败：${err.message}",
+                        "Git plugin import failed: ${err.message}"
+                    )
+                    onCompleted(false)
+                }
+            )
+        }
     }
 
     fun importLocalPlugin(context: Context, uri: Uri) {

@@ -161,7 +161,7 @@ data class PromptResult(val stopReason: String?)
  * Pure Kotlin ACP (Agent Client Protocol) client over newline-delimited JSON-RPC 2.0 stdio.
  */
 class AcpClient(
-    input: InputStream,
+    private val input: InputStream,
     private val output: OutputStream,
     private val scope: CoroutineScope,
     private val onPermissionRequest: suspend (PermissionRequest) -> PermissionOutcome,
@@ -184,9 +184,7 @@ class AcpClient(
     @Volatile var agentCapabilities: AcpAgentCapabilities = AcpAgentCapabilities()
         private set
 
-    init {
-        scope.launch(Dispatchers.IO) { readLoop() }
-    }
+    private val readerJob = scope.launch(Dispatchers.IO) { readLoop() }
 
     private fun readLoop() {
         var exitError: Throwable? = null
@@ -213,6 +211,7 @@ class AcpClient(
             isClosed = true
             pending.values.forEach { it.cancel() }
             pending.clear()
+            runCatching { reader.close() }
             onStreamClosed?.invoke(exitError)
         }
     }
@@ -505,8 +504,11 @@ class AcpClient(
         isClosed = true
         pending.values.forEach { it.cancel() }
         pending.clear()
-        runCatching { reader.close() }
+        // Close raw underlying streams directly instead of BufferedReader.close(), which would
+        // deadlock on BufferedReader.lock while readLoop() is blocked inside reader.readLine().
         runCatching { output.close() }
+        runCatching { input.close() }
+        readerJob.cancel()
     }
 
     companion object {

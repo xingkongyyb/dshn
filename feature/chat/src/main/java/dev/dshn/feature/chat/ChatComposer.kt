@@ -1,6 +1,10 @@
 package dev.dshn.feature.chat
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,16 +23,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -41,9 +66,13 @@ import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SlashCommandDescriptor
+import dev.dshn.app.runtime.UiImageAttachment
+import dev.dshn.app.runtime.VoiceUiState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
+import dev.dshn.core.ui.StatusDot
 import dev.dshn.core.ui.tr
+import java.util.Locale
 
 @Composable
 internal fun runtimeStateLabel(state: RuntimeLifecycleState): Pair<String, PillTone> = when (state) {
@@ -119,6 +148,18 @@ internal fun Composer(
     onHeight: (Dp) -> Unit,
     value: String,
     onValueChange: (String) -> Unit,
+    pendingImages: List<UiImageAttachment>,
+    attachingImage: Boolean,
+    voiceState: VoiceUiState,
+    onPickImages: () -> Unit,
+    onRemoveImage: (String) -> Unit,
+    onStartVoiceRecording: () -> Unit,
+    onStopVoiceAndTranscribe: () -> Unit,
+    onCancelVoiceRecording: () -> Unit,
+    onStartSystemDictation: () -> Unit,
+    onSetTtsVoice: (String) -> Unit,
+    onSetAutoReadAloud: (Boolean) -> Unit,
+    onStopSpeaking: () -> Unit,
     enabled: Boolean,
     canSend: Boolean,
     streaming: Boolean,
@@ -156,6 +197,103 @@ internal fun Composer(
         shadowElevation = if (semantic.isDark) 0.dp else 3.dp
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+            // Pending Vision image attachments strip
+            if (pendingImages.isNotEmpty() || attachingImage) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 4.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (img in pendingImages) {
+                        PendingImageThumb(img = img, onRemove = { onRemoveImage(img.id) })
+                    }
+                    if (attachingImage) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(semantic.subtleBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+
+            // Live Voice Recording / Transcribing bar (DSH 0.2.3 preview voice input)
+            if (voiceState.recording || voiceState.transcribing) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (voiceState.recording) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    else semantic.subtleBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (voiceState.recording) {
+                            StatusDot(PillTone.ERROR, size = 8.dp, pulsing = true)
+                            val secs = (voiceState.durationMs / 1000L).toInt()
+                            val timeStr = String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
+                            Text(
+                                tr("正在录音 $timeStr", "Recording $timeStr"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            // Simple live amplitude bar
+                            val barWidth = (16f + voiceState.amplitude * 44f).dp
+                            Box(
+                                modifier = Modifier
+                                    .width(barWidth)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.error)
+                            )
+                            Spacer(Modifier.weight(1f))
+                            IconButton(
+                                onClick = onCancelVoiceRecording,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("chat_voice_cancel_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = tr("取消录音", "Cancel"), modifier = Modifier.size(18.dp))
+                            }
+                            Surface(
+                                onClick = onStopVoiceAndTranscribe,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("chat_voice_finish_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = tr("完成转写", "Finish & transcribe"),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                tr("正在识别语音并插入输入框…", "Transcribing speech to draft…"),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
@@ -171,7 +309,9 @@ internal fun Composer(
                     Box {
                         if (value.isEmpty()) {
                             Text(
-                                if (readOnly) tr("只读对话，不能发送", "Read-only chat") else tr("给 DSH 发消息，输入 / 使用命令", "Message DSH, or type / for commands"),
+                                if (readOnly) tr("只读对话，不能发送", "Read-only chat")
+                                else if (pendingImages.isNotEmpty()) tr("补充图片说明，或直接发送识图", "Add a caption or send images directly")
+                                else tr("给 DSH 发消息，输入 / 使用命令", "Message DSH, or type / for commands"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.outline,
                                 maxLines = 1,
@@ -191,7 +331,6 @@ internal fun Composer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!readOnly) {
-                        // Keyed by chat so an open menu or a pending switch never carries over to another chat.
                         key(configKey) {
                             val groups = groupComposerConfigOptions(configOptions)
                             groups.model?.let { ModelEffortMenuChip(it, groups.effort, onSetOption) }
@@ -207,10 +346,17 @@ internal fun Composer(
                                 onRevokeTool = onRevokeToolApproval,
                                 onClearSessionApprovals = onClearSessionApprovals
                             )
+                            VoiceSettingsMenuChip(
+                                voiceState = voiceState,
+                                onSetTtsVoice = onSetTtsVoice,
+                                onSetAutoReadAloud = onSetAutoReadAloud,
+                                onStartSystemDictation = onStartSystemDictation,
+                                onStopSpeaking = onStopSpeaking
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 if (!readOnly && (usageSize > 0L || sessionAttached)) {
                     key(configKey) {
                         ContextUsageMenuChip(
@@ -223,7 +369,41 @@ internal fun Composer(
                             onCopy = onCopy
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
+                }
+                if (!readOnly) {
+                    IconButton(
+                        onClick = onPickImages,
+                        enabled = enabled && !streaming && !attachingImage,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_attach_image_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = tr("添加图片（识图）", "Attach image (vision)"),
+                            tint = if (pendingImages.isNotEmpty()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (voiceState.recording) onStopVoiceAndTranscribe()
+                            else onStartVoiceRecording()
+                        },
+                        enabled = enabled && !voiceState.transcribing,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_voice_input_button")
+                    ) {
+                        Icon(
+                            if (voiceState.recording) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                            contentDescription = tr("语音输入", "Voice input"),
+                            tint = if (voiceState.recording) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
                 val sendEnabled = streaming || canSend
                 Surface(
@@ -232,7 +412,7 @@ internal fun Composer(
                     shape = CircleShape,
                     color = if (sendEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag(if (streaming) "chat_stop_button" else "chat_send_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -240,11 +420,148 @@ internal fun Composer(
                             if (streaming) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
                             contentDescription = if (streaming) tr("停止", "Stop") else tr("发送", "Send"),
                             tint = if (sendEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
+    val bmp = remember(img.id) {
+        runCatching {
+            val raw = Base64.decode(img.base64Data, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    Box(modifier = Modifier.size(60.dp)) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
+            modifier = Modifier.size(56.dp).align(Alignment.BottomStart)
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = img.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(56.dp)
+                )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        Surface(
+            onClick = onRemove,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .size(20.dp)
+                .align(Alignment.TopEnd)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, contentDescription = tr("移除图片", "Remove image"), modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSettingsMenuChip(
+    voiceState: VoiceUiState,
+    onSetTtsVoice: (String) -> Unit,
+    onSetAutoReadAloud: (Boolean) -> Unit,
+    onStartSystemDictation: () -> Unit,
+    onStopSpeaking: () -> Unit
+) {
+    val semantic = LocalDshnColors.current
+    var expanded by remember { mutableStateOf(false) }
+    val activeSpeaking = voiceState.speakingMessageId != null
+    val label = when {
+        activeSpeaking -> tr("正在朗读", "Speaking")
+        voiceState.autoReadAloud -> tr("自动朗读", "Auto read")
+        voiceState.ttsVoice == VoiceUiState.VOICE_TIDE -> tr("语音 · Tide", "Voice · Tide")
+        voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM -> tr("系统语音", "System TTS")
+        else -> tr("语音", "Voice")
+    }
+    Box {
+        Surface(
+            onClick = { if (activeSpeaking) onStopSpeaking() else expanded = true },
+            shape = RoundedCornerShape(14.dp),
+            color = if (activeSpeaking || voiceState.autoReadAloud) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            else semantic.subtleBg,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier.testTag("chat_voice_menu_chip")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    if (activeSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (activeSpeaking || voiceState.autoReadAloud) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("自动朗读回复", "Auto read replies"), modifier = Modifier.weight(1f))
+                        Switch(checked = voiceState.autoReadAloud, onCheckedChange = { onSetAutoReadAloud(it) })
+                    }
+                },
+                onClick = { onSetAutoReadAloud(!voiceState.autoReadAloud) }
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("DeepSeek 预览女声 (Stella)", "DeepSeek Stella (Female)")) },
+                leadingIcon = {
+                    if (voiceState.ttsVoice == VoiceUiState.VOICE_STELLA) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                onClick = { onSetTtsVoice(VoiceUiState.VOICE_STELLA); expanded = false }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("DeepSeek 预览男声 (Tide)", "DeepSeek Tide (Male)")) },
+                leadingIcon = {
+                    if (voiceState.ttsVoice == VoiceUiState.VOICE_TIDE) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                onClick = { onSetTtsVoice(VoiceUiState.VOICE_TIDE); expanded = false }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Android 系统朗读引擎", "Android System TTS")) },
+                leadingIcon = {
+                    if (voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                onClick = { onSetTtsVoice(VoiceUiState.VOICE_SYSTEM); expanded = false }
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("使用系统语音听写 (免 Key)", "Android System Dictation")) },
+                leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = { expanded = false; onStartSystemDictation() }
+            )
         }
     }
 }

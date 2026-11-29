@@ -18,11 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -47,9 +49,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.GitPluginImporter
 import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginBundleInfo
 import dev.dshn.app.runtime.RuntimeLifecycleState
@@ -122,6 +126,7 @@ private sealed interface PendingPluginInstall {
     data class Spec(val rawSpec: String, val preview: ParsedPluginSpecPreview) : PendingPluginInstall
     data class OnDemandBundle(val bundle: PluginBundleInfo) : PendingPluginInstall
     data class LocalArchive(val uri: Uri, val displayName: String, val sizeBytes: Long?) : PendingPluginInstall
+    data class GitRepo(val url: String, val ref: String, val subdir: String, val token: String, val displayLabel: String) : PendingPluginInstall
 }
 
 @Composable
@@ -139,6 +144,7 @@ fun PluginsScreen(
 
     val context = LocalContext.current
     var installSpec by rememberSaveable { mutableStateOf("") }
+    var showGitImportDialog by rememberSaveable { mutableStateOf(false) }
     var pendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
     var pendingRemove by remember { mutableStateOf<PluginBundleInfo?>(null) }
     var confirmClearStaging by remember { mutableStateOf(false) }
@@ -329,6 +335,18 @@ fun PluginsScreen(
                             }
                         }
                         OutlinedButton(
+                            onClick = { showGitImportDialog = true },
+                            enabled = busyName == null,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("plugins_import_git_button")
+                        ) {
+                            Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tr("从 Git 仓库导入插件（GitHub / GitLab / Gitee）", "Import plugin from Git repo (GitHub / GitLab / Gitee)"))
+                        }
+                        OutlinedButton(
                             onClick = {
                                 localPluginPicker.launch(
                                     arrayOf(
@@ -501,6 +519,11 @@ fun PluginsScreen(
                     "Local device archive$sizeSuffix"
                 )
             }
+            is PendingPluginInstall.GitRepo -> Triple(
+                req.displayLabel,
+                "Git 仓库拉取：${req.url}${if (req.ref.isNotBlank()) " #${req.ref}" else ""}${if (req.subdir.isNotBlank()) " (子目录: ${req.subdir})" else ""}",
+                "Git repository: ${req.url}${if (req.ref.isNotBlank()) " #${req.ref}" else ""}${if (req.subdir.isNotBlank()) " (subdir: ${req.subdir})" else ""}"
+            )
         }
         ConfirmDialog(
             title = tr("确认安装插件？", "Confirm plugin install?"),
@@ -516,10 +539,34 @@ fun PluginsScreen(
                     }
                     is PendingPluginInstall.OnDemandBundle -> vm.installPlugin(req.bundle.name)
                     is PendingPluginInstall.LocalArchive -> vm.importLocalPlugin(context, req.uri)
+                    is PendingPluginInstall.GitRepo -> vm.importGitPlugin(
+                        url = req.url,
+                        ref = req.ref,
+                        subdir = req.subdir,
+                        accessToken = req.token
+                    )
                 }
                 pendingInstall = null
             },
             onDismiss = { pendingInstall = null }
+        )
+    }
+
+    if (showGitImportDialog) {
+        GitPluginImportDialog(
+            onSubmit = { url, ref, subdir, token ->
+                val parsed = GitPluginImporter.parseGitSpec(url, explicitRef = ref, explicitSubdir = subdir)
+                val label = parsed.getOrNull()?.displayLabel ?: url.trim()
+                showGitImportDialog = false
+                pendingInstall = PendingPluginInstall.GitRepo(
+                    url = url.trim(),
+                    ref = ref.trim(),
+                    subdir = subdir.trim(),
+                    token = token.trim(),
+                    displayLabel = label
+                )
+            },
+            onDismiss = { showGitImportDialog = false }
         )
     }
 
@@ -556,6 +603,100 @@ fun PluginsScreen(
             onDismiss = { pendingRemove = null }
         )
     }
+}
+
+@Composable
+private fun GitPluginImportDialog(
+    onSubmit: (url: String, ref: String, subdir: String, token: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var url by rememberSaveable { mutableStateOf("") }
+    var ref by rememberSaveable { mutableStateOf("") }
+    var subdir by rememberSaveable { mutableStateOf("") }
+    var token by rememberSaveable { mutableStateOf("") }
+    val validation = remember(url, ref, subdir) {
+        if (url.isBlank()) null
+        else GitPluginImporter.parseGitSpec(url, explicitRef = ref, explicitSubdir = subdir).exceptionOrNull()?.message
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("从 Git 仓库导入插件", "Import plugin from Git")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "直接通过 HTTPS 拉取仓库归档并解压导入，无需容器内安装 git。支持 GitHub / GitLab / Gitee 链接或 owner/repo 简写。",
+                        "Downloads the repository archive over HTTPS without requiring git in the container. Supports GitHub, GitLab, Gitee, or owner/repo shorthand."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    label = { Text(tr("Git 仓库地址", "Repository URL")) },
+                    placeholder = { Text("https://github.com/owner/dsh-plugin") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("plugins_git_url_input")
+                )
+                OutlinedTextField(
+                    value = ref,
+                    onValueChange = { ref = it },
+                    singleLine = true,
+                    label = { Text(tr("分支 / Tag / Commit（可选，默认主分支）", "Branch / Tag / Commit (optional)")) },
+                    placeholder = { Text("main") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = subdir,
+                    onValueChange = { subdir = it },
+                    singleLine = true,
+                    label = { Text(tr("插件子目录（Monorepo 可选）", "Subdirectory (optional for monorepos)")) },
+                    placeholder = { Text("packages/my-dsh-plugin") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(tr("Access Token（私有仓库可选，不落盘）", "Access Token (optional, not saved)")) },
+                    placeholder = { Text("ghp_...") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!validation.isNullOrBlank()) {
+                    Text(
+                        validation,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
+        },
+        confirmButton = {
+            Button(
+                enabled = url.isNotBlank() && validation == null,
+                onClick = { onSubmit(url, ref, subdir, token) },
+                modifier = Modifier.testTag("plugins_git_confirm_button")
+            ) {
+                Text(tr("下一步", "Next"))
+            }
+        }
+    )
 }
 
 @Composable

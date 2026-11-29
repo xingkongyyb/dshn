@@ -885,6 +885,123 @@ export function apply(ctx) {
           });
         }
 
+        case "speech.status": {
+          const stt = ctx.get("speechToText");
+          const tts = ctx.get("textToSpeech");
+          return reply({
+            ok: true,
+            sttAvailable: Boolean(stt && typeof stt.transcribe === "function"),
+            ttsAvailable: Boolean(tts && typeof tts.synthesize === "function"),
+            stt:
+              stt && typeof stt.snapshot === "function"
+                ? stt.snapshot()
+                : stt && typeof stt.listProviders === "function"
+                  ? { providers: stt.listProviders() }
+                  : null,
+            tts: tts && typeof tts.snapshot === "function" ? tts.snapshot() : null,
+          });
+        }
+
+        case "speech.transcribe": {
+          const stt = ctx.get("speechToText");
+          if (!stt || typeof stt.resolve !== "function" || typeof stt.transcribe !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "speechToText service is not loaded in DSH runtime",
+            });
+          }
+          const wavPath = typeof params.wavPath === "string" ? path.resolve(params.wavPath) : "";
+          const bridgeRoot = path.resolve(path.dirname(sockPath));
+          if (!wavPath || !isStrictSubpath(bridgeRoot, wavPath) || !fs.existsSync(wavPath)) {
+            return fail("INVALID_PARAMS", `WAV audio file not found inside bridge dir: ${wavPath}`);
+          }
+          const audio = fs.readFileSync(wavPath);
+          const language = typeof params.language === "string" && params.language.trim() ? params.language.trim() : "auto";
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(new Error("Speech transcription timed out")), 45000);
+          try {
+            const spec = stt.resolve({ audio, language });
+            const res = await stt.transcribe(spec, ac.signal);
+            return reply({
+              ok: true,
+              text: String(res?.text ?? ""),
+              audioSeconds: Number(res?.audioSeconds ?? 0),
+              inferenceSeconds: Number(res?.inferenceSeconds ?? 0),
+              provider: spec?.provider?.info?.id ?? "deepseek-asr",
+            });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: String(err?.code ?? "transcription-failed"),
+              diagnostic: err?.message ?? String(err),
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        case "speech.synthesize": {
+          const tts = ctx.get("textToSpeech");
+          if (!tts || typeof tts.resolve !== "function" || typeof tts.synthesize !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "textToSpeech service is not loaded in DSH runtime",
+            });
+          }
+          const text = typeof params.text === "string" ? params.text.trim() : "";
+          if (!text) return fail("INVALID_PARAMS", "text is required");
+          const outPath = typeof params.outPath === "string" ? path.resolve(params.outPath) : "";
+          const bridgeRoot = path.resolve(path.dirname(sockPath));
+          if (!outPath || !isStrictSubpath(bridgeRoot, outPath)) {
+            return fail("INVALID_PARAMS", `outPath must be inside ${bridgeRoot}`);
+          }
+          const voice = typeof params.voice === "string" && params.voice.trim() ? params.voice.trim() : undefined;
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(new Error("Speech synthesis timed out")), 60000);
+          try {
+            const maxChars = 4500;
+            const chunks = [];
+            for (let i = 0; i < text.length; i += maxChars) {
+              chunks.push(text.slice(i, i + maxChars));
+            }
+            const audioBuffers = [];
+            let sampleRate = 24000;
+            let usedVoice = voice ?? "stella";
+            let providerId = "deepseek-tts";
+            for (const segment of chunks) {
+              const spec = tts.resolve(voice ? { text: segment, voice } : { text: segment });
+              sampleRate = Number(spec?.provider?.info?.audio?.sampleRate ?? 24000);
+              usedVoice = String(spec?.voice ?? usedVoice);
+              providerId = String(spec?.provider?.info?.id ?? providerId);
+              for await (const pcmChunk of tts.synthesize(spec, ac.signal)) {
+                if (pcmChunk && pcmChunk.byteLength > 0) {
+                  audioBuffers.push(Buffer.from(pcmChunk));
+                }
+              }
+            }
+            const merged = Buffer.concat(audioBuffers);
+            fs.writeFileSync(outPath, merged, { mode: 0o600 });
+            return reply({
+              ok: true,
+              sampleRate,
+              encoding: "pcm-s16le",
+              bytes: merged.byteLength,
+              voice: usedVoice,
+              provider: providerId,
+            });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: String(err?.code ?? "synthesis-failed"),
+              diagnostic: err?.message ?? String(err),
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
         case "commands.list": {
           const cmds = ctx.get("commands");
           if (!cmds) return reply({ commands: [], unavailable: true });

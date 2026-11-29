@@ -5,7 +5,8 @@ import java.util.Locale
 
 const val DEEPSEEK_PLATFORM_ORIGIN = "https://platform.deepseek.com"
 const val DEEPSEEK_ACCOUNT_PROVIDER_ID = "deepseek-account"
-const val DEEPSEEK_OFFICIAL_API_PROVIDER_ID = "deepseek"
+const val DEEPSEEK_OFFICIAL_API_PROVIDER_ID = "deepseek-official"
+const val DEEPSEEK_DEFAULT_VISION_MODEL_ID = "deepseek-flash"
 
 @Serializable
 data class ThirdPartyModelEntry(
@@ -14,7 +15,18 @@ data class ThirdPartyModelEntry(
     val enabled: Boolean = true,
     val contextWindow: Int? = null,
     val maxTokens: Int? = null,
-    val supportsImage: Boolean = false
+    val supportsTools: Boolean = true,
+    val supportsImage: Boolean = false,
+    val supportsAudio: Boolean = false,
+    val supportsReasoning: Boolean = false,
+    /** Optional override for `compat.maxTokensField`: "", "max_tokens", or "max_completion_tokens". */
+    val compatMaxTokensField: String = "",
+    /** Strict JSON schema mode on tool definitions. Default false for broad OpenAI gateway compatibility. */
+    val compatSupportsStrictMode: Boolean = false,
+    /** Optional override for `compat.supportsDeveloperRole`; null auto-detects from Base URL. */
+    val compatSupportsDeveloperRole: Boolean? = null,
+    /** Whether gateway accepts OpenAI `store` field. Default false for third-party compatibility. */
+    val compatSupportsStore: Boolean = false
 )
 
 @Serializable
@@ -73,7 +85,7 @@ fun thirdPartyApiKeyEnvRef(providerId: String): String {
 
 /**
  * Generates a unique provider ID prefixed with `dshn-tp-` so it never collides with built-in
- * `deepseek`, `deepseek-account`, or pi-ai catalog provider IDs (`openai`, `google`, etc.).
+ * `deepseek`, `deepseek-official`, `deepseek-account`, or pi-ai catalog provider IDs (`openai`, `google`, etc.).
  */
 fun sanitizeThirdPartyProviderId(rawName: String, existingIds: Set<String>): String {
     val slug = rawName

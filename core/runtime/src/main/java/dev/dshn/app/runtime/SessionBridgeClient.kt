@@ -309,6 +309,30 @@ class SessionBridgeClient(
         )
     }
 
+    suspend fun speechStatusJson(): JsonObject =
+        call("speech.status", buildJsonObject {}, timeoutMs = 10_000)
+
+    suspend fun speechTranscribeJson(wavContainerPath: String, language: String = "auto"): JsonObject =
+        call(
+            "speech.transcribe",
+            buildJsonObject {
+                put("wavPath", wavContainerPath)
+                put("language", language.ifBlank { "auto" })
+            },
+            timeoutMs = 50_000
+        )
+
+    suspend fun speechSynthesizeJson(text: String, voice: String, outContainerPath: String): JsonObject =
+        call(
+            "speech.synthesize",
+            buildJsonObject {
+                put("text", text)
+                if (voice.isNotBlank()) put("voice", voice)
+                put("outPath", outContainerPath)
+            },
+            timeoutMs = 65_000
+        )
+
     suspend fun call(
         method: String,
         params: JsonObject,

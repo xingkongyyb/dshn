@@ -1,5 +1,7 @@
 package dev.dshn.feature.chat
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,9 +9,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +53,9 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,7 +78,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dshn.app.runtime.UiChatMessage
+import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiToolCall
 import dev.dshn.core.ui.BrandMark
 import dev.dshn.core.ui.LocalDshnColors
@@ -221,10 +231,13 @@ internal fun MessageList(
     messages: List<UiChatMessage>,
     streaming: Boolean,
     canChat: Boolean,
+    speakingMessageId: String?,
+    speakingLoading: Boolean,
     scrollToBottomNonce: Int,
     onCopy: (String) -> Unit,
     onRegenerate: () -> Unit,
-    onEdit: (String) -> Unit
+    onEdit: (String) -> Unit,
+    onToggleReadAloud: (messageId: String, text: String) -> Unit
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -294,8 +307,11 @@ internal fun MessageList(
                         msg = msg,
                         isLast = msg.id == lastAssistantId,
                         canRegenerate = !streaming && canChat,
+                        isSpeaking = speakingMessageId == msg.id,
+                        isSpeakingLoading = speakingMessageId == msg.id && speakingLoading,
                         onCopy = onCopy,
-                        onRegenerate = onRegenerate
+                        onRegenerate = onRegenerate,
+                        onToggleReadAloud = { onToggleReadAloud(msg.id, msg.text) }
                     )
                     else -> SystemNotice(msg)
                 }
@@ -337,12 +353,18 @@ private fun UserMessage(msg: UiChatMessage, onCopy: () -> Unit, onEdit: () -> Un
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
                 modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
             ) {
-                Text(
-                    msg.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = semantic.onUserBubble,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (msg.images.isNotEmpty()) {
+                        MessageImagesRow(msg.images)
+                    }
+                    if (msg.text.isNotBlank()) {
+                        Text(
+                            msg.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = semantic.onUserBubble
+                        )
+                    }
+                }
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
@@ -365,10 +387,13 @@ private fun AssistantMessage(
     msg: UiChatMessage,
     isLast: Boolean,
     canRegenerate: Boolean,
+    isSpeaking: Boolean,
+    isSpeakingLoading: Boolean,
     onCopy: (String) -> Unit,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onToggleReadAloud: () -> Unit
 ) {
-    val nothingYet = msg.text.isEmpty() && msg.thinking.isEmpty() && msg.tools.isEmpty()
+    val nothingYet = msg.text.isEmpty() && msg.thinking.isEmpty() && msg.tools.isEmpty() && msg.images.isEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (msg.thinking.isNotEmpty()) {
             ThinkingBlock(
@@ -379,6 +404,9 @@ private fun AssistantMessage(
         }
         if (msg.tools.isNotEmpty()) {
             ToolCallsGroup(msg.tools)
+        }
+        if (msg.images.isNotEmpty()) {
+            MessageImagesRow(msg.images)
         }
         if (msg.text.isNotEmpty()) {
             val rendered = rememberThrottledText(msg.text, msg.isStreaming)
@@ -404,11 +432,49 @@ private fun AssistantMessage(
                 TypingDots(Modifier.padding(top = 2.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
             }
         } else if (msg.text.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 MessageActionIcon(Icons.Rounded.ContentCopy, tr("复制", "Copy")) { onCopy(msg.text) }
+                if (isSpeakingLoading) {
+                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    MessageActionIcon(
+                        icon = if (isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                        desc = if (isSpeaking) tr("停止朗读", "Stop reading") else tr("朗读回复", "Read aloud"),
+                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    ) { onToggleReadAloud() }
+                }
                 if (isLast && canRegenerate) {
                     MessageActionIcon(Icons.Rounded.Refresh, tr("重新生成", "Regenerate")) { onRegenerate() }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageImagesRow(images: List<UiImageAttachment>) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        for (img in images) {
+            val bmp = remember(img.id) {
+                runCatching {
+                    val raw = Base64.decode(img.base64Data, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = img.displayName.ifBlank { "Image" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(136.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
             }
         }
     }
@@ -430,9 +496,14 @@ private fun rememberThrottledText(text: String, active: Boolean, periodMs: Long 
 }
 
 @Composable
-private fun MessageActionIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
+private fun MessageActionIcon(
+    icon: ImageVector,
+    desc: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    onClick: () -> Unit
+) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = desc, modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, contentDescription = desc, modifier = Modifier.size(17.dp), tint = tint)
     }
 }
 

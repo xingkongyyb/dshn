@@ -1,29 +1,42 @@
 package dev.dshn.feature.chat
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
+import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
+import dev.dshn.app.runtime.ImageAttachmentProcessor
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiChatMessage
+import dev.dshn.app.runtime.UiImageAttachment
+import dev.dshn.app.runtime.VoiceManager
+import dev.dshn.app.runtime.VoiceUiState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class ChatViewModel(
     settingsStore: SettingsStore,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
     environmentCoordinator: EnvironmentCoordinator,
-    private val clipboardHelper: ClipboardHelper
+    private val voiceManager: VoiceManager,
+    private val clipboardHelper: ClipboardHelper,
+    private val statusBannerBus: StatusBannerBus
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -53,8 +66,88 @@ class ChatViewModel(
     val activeSessionApprovals: StateFlow<SessionApprovalSnapshot> = runtimeSessionCoordinator.activeSessionApprovals
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
+    val voiceState: StateFlow<VoiceUiState> = voiceManager.state
+    val lastCompletedAssistantMessage: StateFlow<Pair<String, String>?> =
+        runtimeSessionCoordinator.lastCompletedAssistantMessage
     val nativeFastChatAvailable: Boolean get() = runtimeSessionCoordinator.nativeFastChatAvailable
     val nativeEngineInfo: String get() = runtimeSessionCoordinator.nativeEngineInfo
+
+    private val _pendingImages = MutableStateFlow<List<UiImageAttachment>>(emptyList())
+    val pendingImages: StateFlow<List<UiImageAttachment>> = _pendingImages.asStateFlow()
+
+    private val _attachingImage = MutableStateFlow(false)
+    val attachingImage: StateFlow<Boolean> = _attachingImage.asStateFlow()
+
+    fun attachImagesFromUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _attachingImage.value = true
+            try {
+                val cur = _pendingImages.value.toMutableList()
+                var added = 0
+                for (uri in uris) {
+                    if (cur.size >= ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT) {
+                        statusBannerBus.showLocalized(
+                            "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
+                            "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
+                        )
+                        break
+                    }
+                    ImageAttachmentProcessor.loadFromUri(context, uri).fold(
+                        onSuccess = { img ->
+                            cur.add(img)
+                            added++
+                        },
+                        onFailure = { err ->
+                            statusBannerBus.showLocalized(
+                                "图片加载失败：${err.message}",
+                                "Failed to load image: ${err.message}"
+                            )
+                        }
+                    )
+                }
+                if (added > 0) {
+                    _pendingImages.value = cur
+                }
+            } finally {
+                _attachingImage.value = false
+            }
+        }
+    }
+
+    fun removePendingImage(imageId: String) {
+        _pendingImages.value = _pendingImages.value.filterNot { it.id == imageId }
+    }
+
+    fun clearPendingImages() {
+        _pendingImages.value = emptyList()
+    }
+
+    fun startVoiceRecording() {
+        voiceManager.startRecording { msg ->
+            statusBannerBus.showLocalized(msg, msg)
+        }
+    }
+
+    fun cancelVoiceRecording() = voiceManager.cancelRecording()
+
+    fun stopVoiceRecordingAndTranscribe(onTranscript: (String) -> Unit) =
+        voiceManager.stopRecordingAndTranscribe(onTranscript)
+
+    fun startSystemSpeechDictation(isZh: Boolean, onTranscript: (String) -> Unit) =
+        voiceManager.startSystemSpeechDictation(isZh, onTranscript)
+
+    fun toggleReadAloud(messageId: String, markdownText: String, isZh: Boolean) =
+        voiceManager.toggleReadAloud(messageId, markdownText, isZh)
+
+    fun speakMessage(messageId: String, markdownText: String, isZh: Boolean) =
+        voiceManager.speakMessage(messageId, markdownText, isZh)
+
+    fun stopSpeaking() = voiceManager.stopSpeaking()
+
+    fun setTtsVoice(voice: String) = voiceManager.setTtsVoice(voice)
+
+    fun setAutoReadAloud(enabled: Boolean) = voiceManager.setAutoReadAloud(enabled)
 
     fun refreshSessions() = runtimeSessionCoordinator.refreshSessions()
 
@@ -69,7 +162,13 @@ class ChatViewModel(
 
     fun deleteSession(sessionId: String) = runtimeSessionCoordinator.deleteSession(sessionId)
 
-    fun sendPromptOrCommand(input: String): Boolean = runtimeSessionCoordinator.sendPromptOrCommand(input)
+    fun sendPromptOrCommand(input: String, images: List<UiImageAttachment> = _pendingImages.value): Boolean {
+        val ok = runtimeSessionCoordinator.sendPromptOrCommand(input, images = images)
+        if (ok && images.isNotEmpty()) {
+            _pendingImages.value = emptyList()
+        }
+        return ok
+    }
 
     fun retryLastPrompt() = runtimeSessionCoordinator.retryLastPrompt()
 
@@ -102,7 +201,9 @@ class ChatViewModel(
         private val settingsStore: SettingsStore,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
         private val environmentCoordinator: EnvironmentCoordinator,
-        private val clipboardHelper: ClipboardHelper
+        private val voiceManager: VoiceManager,
+        private val clipboardHelper: ClipboardHelper,
+        private val statusBannerBus: StatusBannerBus
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -111,7 +212,9 @@ class ChatViewModel(
                 settingsStore = settingsStore,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,
                 environmentCoordinator = environmentCoordinator,
-                clipboardHelper = clipboardHelper
+                voiceManager = voiceManager,
+                clipboardHelper = clipboardHelper,
+                statusBannerBus = statusBannerBus
             ) as T
         }
     }

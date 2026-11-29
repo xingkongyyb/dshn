@@ -1,6 +1,15 @@
 package dev.dshn.app.runtime
 
 import dev.dshn.app.acp.PermissionOption
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class UiImageAttachment(
+    val id: String,
+    val mimeType: String,
+    val base64Data: String,
+    val displayName: String = ""
+)
 
 data class UiToolCall(
     val toolCallId: String,
@@ -17,6 +26,7 @@ data class UiChatMessage(
     val role: String, // "user", "assistant", "system"
     val text: String = "",
     val thinking: String = "",
+    val images: List<UiImageAttachment> = emptyList(),
     val tools: List<UiToolCall> = emptyList(),
     val isStreaming: Boolean = false,
     val isUnknownOutcomeBanner: Boolean = false,

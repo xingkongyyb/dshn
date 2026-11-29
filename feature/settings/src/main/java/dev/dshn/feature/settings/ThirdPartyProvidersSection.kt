@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AssistChip
@@ -54,6 +56,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.dshn.app.data.ModelCapabilityCatalog
+import dev.dshn.app.data.ThirdPartyModelEntry
 import dev.dshn.app.data.ThirdPartyProviderConfig
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
@@ -92,6 +96,8 @@ internal fun ThirdPartyProvidersSection(
     onToggleModelEnabled: (providerId: String, modelId: String, enabled: Boolean) -> Unit,
     onSetFilteredModelsEnabled: (providerId: String, enabled: Boolean, query: String) -> Unit,
     onAddManualModel: (providerId: String, modelId: String, supportsImage: Boolean) -> Unit,
+    onUpdateModel: (providerId: String, updated: ThirdPartyModelEntry) -> Unit,
+    onTestModel: (providerId: String, modelId: String?) -> Unit,
     onRemoveModel: (providerId: String, modelId: String) -> Unit,
     onApplyToRuntime: () -> Unit
 ) {
@@ -276,6 +282,8 @@ internal fun ThirdPartyProvidersSection(
                     onAddManualModel = { modelId, supportsImg ->
                         onAddManualModel(provider.id, modelId, supportsImg)
                     },
+                    onUpdateModel = { updated -> onUpdateModel(provider.id, updated) },
+                    onTestModel = { modelId -> onTestModel(provider.id, modelId) },
                     onRemoveModel = { modelId -> onRemoveModel(provider.id, modelId) },
                     onApplyToRuntime = onApplyToRuntime
                 )
@@ -298,6 +306,8 @@ private fun ThirdPartyProviderCard(
     onToggleModel: (modelId: String, enabled: Boolean) -> Unit,
     onSetFilteredModelsEnabled: (enabled: Boolean, query: String) -> Unit,
     onAddManualModel: (modelId: String, supportsImage: Boolean) -> Unit,
+    onUpdateModel: (ThirdPartyModelEntry) -> Unit,
+    onTestModel: (modelId: String?) -> Unit,
     onRemoveModel: (modelId: String) -> Unit,
     onApplyToRuntime: () -> Unit
 ) {
@@ -311,6 +321,7 @@ private fun ThirdPartyProviderCard(
     var manualModelDraft by remember(provider.id) { mutableStateOf("") }
     var manualSupportsImage by remember(provider.id) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var editingModel by remember(provider.id) { mutableStateOf<ThirdPartyModelEntry?>(null) }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     val hasKey = !keyMask.isNullOrBlank()
@@ -402,6 +413,14 @@ private fun ThirdPartyProviderCard(
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (editing) tr("收起配置", "Done") else tr("编辑接口/Key", "Edit"))
+                }
+                OutlinedButton(
+                    enabled = hasKey,
+                    onClick = { onTestModel(null) }
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr("测试配置", "Test"))
                 }
                 TextButton(
                     onClick = { confirmDelete = true },
@@ -577,19 +596,44 @@ private fun ThirdPartyProviderCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(model)
+                                val maxOut = ModelCapabilityCatalog.effectiveMaxTokens(model)
                                 val meta = buildList {
-                                    if (model.name != model.id && model.name.isNotBlank()) add(model.name)
-                                    val ctxWin = model.contextWindow
-                                    if (ctxWin != null && ctxWin > 0) add("${ctxWin / 1000}k ctx")
-                                    if (model.supportsImage) add("Vision")
+                                    add("${ctxWin / 1000}K / ${maxOut / 1000}K")
+                                    if (model.supportsTools) add(tr("工具", "Tools"))
+                                    if (model.supportsImage) add(tr("识图", "Vision"))
+                                    if (model.supportsAudio) add(tr("语音", "Audio"))
+                                    if (model.supportsReasoning) add(tr("思考", "Reason"))
                                 }.joinToString(" · ")
-                                if (meta.isNotEmpty()) {
-                                    Text(
-                                        meta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Text(
+                                    meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { editingModel = model },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Tune,
+                                    contentDescription = tr("配置上下文与工具", "Configure context & tools"),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (hasKey) {
+                                IconButton(
+                                    onClick = { onTestModel(model.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = tr("测试此模型", "Test model"),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = semantic.success
                                     )
                                 }
                             }
@@ -650,6 +694,22 @@ private fun ThirdPartyProviderCard(
                 }
             }
         }
+    }
+
+    editingModel?.let { target ->
+        ThirdPartyModelEditorDialog(
+            providerBaseUrl = provider.baseUrl,
+            model = target,
+            onSave = { updated ->
+                onUpdateModel(updated)
+                editingModel = null
+            },
+            onTestModel = { updated ->
+                editingModel = null
+                onTestModel(updated.id)
+            },
+            onDismiss = { editingModel = null }
+        )
     }
 
     if (confirmDelete) {

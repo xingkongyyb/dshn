@@ -1,5 +1,21 @@
 # Insert-only overlay for DSHN native Android integration.
 # Does not mutate any file inside @deepseek-ai/dsh.
+# Preview voice packages are referenced by absolute container path so
+# dsh-app-boot's anchorInsertedPluginNames converts them to file:// URLs
+# regardless of the acp profile's scoped node_modules symlinks.
 - insert:
+    - id: speech-to-text
+      name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-experimental-speech-to-text/lib/index.js
+      config:
+        defaultProvider: auto
+        autoOrder: [deepseek-asr]
+    - id: speech-to-text-deepseek
+      name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-speech-to-text-deepseek/lib/index.js
+    - id: text-to-speech
+      name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js
+      config:
+        defaultProvider: deepseek-tts
+    - id: text-to-speech-deepseek
+      name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech-deepseek/lib/index.js
     - id: dshn-session-bridge
       name: ./dshn-session-bridge.mjs

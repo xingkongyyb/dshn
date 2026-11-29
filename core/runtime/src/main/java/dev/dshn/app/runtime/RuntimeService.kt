@@ -154,8 +154,27 @@ class RuntimeService : Service(), RuntimeEventSink {
                 supervisor.syncProvidersFromBridge(providersJson.orEmpty().ifBlank { "{}" })
             }
 
+        override fun getSpeechStatusFromBridge(): String =
+            runBinderRpc {
+                supervisor.getSpeechStatusFromBridge()
+            }
+
+        override fun transcribeSpeechFromBridge(wavContainerPath: String?, language: String?): String =
+            runBinderRpc {
+                supervisor.transcribeSpeechFromBridge(wavContainerPath.orEmpty(), language.orEmpty().ifBlank { "auto" })
+            }
+
+        override fun synthesizeSpeechFromBridge(text: String?, voice: String?, outContainerPath: String?): String =
+            runBinderRpc {
+                supervisor.synthesizeSpeechFromBridge(text.orEmpty(), voice.orEmpty(), outContainerPath.orEmpty())
+            }
+
         override fun sendPrompt(requestId: String?, sessionId: String?, text: String?) {
             supervisor.sendPromptAsync(requestId.orEmpty(), sessionId.orEmpty(), text.orEmpty())
+        }
+
+        override fun sendPromptBlocks(requestId: String?, sessionId: String?, blocksPayload: String?) {
+            supervisor.sendPromptBlocksAsync(requestId.orEmpty(), sessionId.orEmpty(), blocksPayload.orEmpty())
         }
 
         override fun cancelPrompt(sessionId: String?) {
