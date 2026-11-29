@@ -103,7 +103,7 @@ object AppStrings {
         rootPhantomFixAction = "Apply via Root",
         terminalModeContainer = "Ubuntu Container",
         terminalModeRoot = "Host Root (su)",
-        dshUpgradeAction = "Upgrade DSH to 0.2.2-rc.5"
+        dshUpgradeAction = "Upgrade DSH to 0.2.3-alpha.3"
     )
 
     private val ZH = UiStrings(
@@ -154,7 +154,7 @@ object AppStrings {
         rootPhantomFixAction = "Root 一键修复幽灵进程",
         terminalModeContainer = "Ubuntu 容器",
         terminalModeRoot = "宿主机 Root (su)",
-        dshUpgradeAction = "升级 DSH 至 0.2.2-rc.5"
+        dshUpgradeAction = "升级 DSH 至 0.2.3-alpha.3"
     )
 
     fun resolve(mode: AppLocaleMode): UiStrings = if (resolveIsZhLocale(mode)) ZH else EN

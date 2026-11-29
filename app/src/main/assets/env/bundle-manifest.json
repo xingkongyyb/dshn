@@ -1,9 +1,9 @@
 {
     "schemaVersion":  1,
-    "bundleVersion":  "0.3.1-u24.04.5-n24.22.3-dsh0.2.2-rc.5-acp-glibc",
+    "bundleVersion":  "0.3.2-u24.04.5-n24.22.3-dsh0.2.3-alpha.3-acp-glibc",
     "ubuntuVersion":  "24.04.5",
     "nodeVersion":  "v24.22.3",
-    "dshVersion":  "0.2.2-rc.5",
+    "dshVersion":  "0.2.3-alpha.3",
     "minFreeSpaceMb":  600,
     "caCertAssetPath":  "env/ca-certificates.crt",
     "archives":  [
@@ -29,13 +29,13 @@
                      },
                      {
                          "id":  "dsh",
-                         "labelZh":  "DeepSeek Harness 0.2.2-rc.5 (ACP 精简版)",
-                         "labelEn":  "DeepSeek Harness 0.2.2-rc.5 (ACP slim)",
-                         "assetPath":  "env/dsh-0.2.2-rc.5-linux-arm64.tgz.bin",
+                         "labelZh":  "DeepSeek Harness 0.2.3-alpha.3 (ACP 精简版)",
+                         "labelEn":  "DeepSeek Harness 0.2.3-alpha.3 (ACP slim)",
+                         "assetPath":  "env/dsh-0.2.3-alpha.3-linux-arm64.tgz.bin",
                          "targetSubdir":  "opt/node24/lib/node_modules/@deepseek-ai/dsh",
                          "stripComponents":  0,
-                         "sizeBytes":  32233018,
-                         "sha256":  "54c9cb4a8603e1b3d67fd09c0003f5a2b220b56633780a12c6902eb1ae891a40"
+                         "sizeBytes":  33866753,
+                         "sha256":  "bbe4e352d31309659ea04dc75dcc0ee5cd1b6a669cddbc70ab876c51a59ffa9a"
                      }
                  ],
     "symlinks":  [

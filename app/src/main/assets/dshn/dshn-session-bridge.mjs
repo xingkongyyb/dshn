@@ -346,6 +346,7 @@ export function apply(ctx) {
         });
         const vars = assembled?.variables ?? {};
         for (const sec of assembled?.sections ?? []) {
+          if (sec?.retire) continue;
           const rawText =
             sec?.interpolate === false
               ? String(sec?.text ?? "")

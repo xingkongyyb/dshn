@@ -23,7 +23,7 @@ class EnvManagerTest {
         File(rootfs, "opt/node24/bin/node").apply { parentFile!!.mkdirs(); writeText("#!/bin/sh\n") }
         File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
             parentFile!!.mkdirs()
-            writeText("""{"version":"0.2.2-rc.5"}""")
+            writeText("""{"version":"0.2.3-alpha.3"}""")
         }
         File(rootfs, "etc/resolv.conf").apply {
             parentFile!!.mkdirs()
@@ -42,16 +42,25 @@ class EnvManagerTest {
         val env = EnvManager(
             filesDir = filesDir,
             assetOpener = { path -> "// asset:$path\n".toByteArray() },
-            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.19.0", "") }
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") }
         )
 
         val manifest = env.ensureRuntimeAssets()
         assertTrue(manifest.rootfsReady)
-        assertEquals("0.2.2-rc.5", manifest.dshVersion)
-        assertTrue(EnvManager.isNodeVersionCompatible("v24.19.0"))
-        assertFalse(EnvManager.isNodeVersionCompatible("v24.8.0"))
-        assertTrue(EnvManager.isDshVersionAtTarget("0.2.2-rc.5"))
-        assertFalse(EnvManager.isDshVersionAtTarget("0.2.2-rc.1"))
+        assertEquals("0.2.3-alpha.3", manifest.dshVersion)
+        assertTrue(EnvManager.isNodeVersionCompatible("v24.22.3"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v24.23.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v24.22.2"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v24.19.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v25.0.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v26.13.0"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v26.13.1"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v27.0.0"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.2.3-alpha.3"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.2.3-beta.1"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.2.3"))
+        assertFalse(EnvManager.isDshVersionAtTarget("0.2.3-alpha.2"))
+        assertFalse(EnvManager.isDshVersionAtTarget("0.2.2-rc.5"))
         assertTrue(File(rootfs, "opt/dshn/dshn-bridge.patch.yml").exists())
         val resolv = File(rootfs, "etc/resolv.conf").readText()
         assertTrue(resolv.contains("223.5.5.5"))
@@ -88,26 +97,26 @@ class EnvManagerTest {
         val filesDir = tmp.newFolder("files-upgrade")
         val rootfs = setupFakeRootfs(filesDir)
         val pkgJson = File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json")
-        pkgJson.writeText("""{"version":"0.2.2-rc.1"}""")
+        pkgJson.writeText("""{"version":"0.2.2-rc.5"}""")
 
         val env = EnvManager(
             filesDir = filesDir,
             assetOpener = { path -> "// asset:$path\n".toByteArray() },
-            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.19.0", "") },
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") },
             longCommandRunner = { exe, args, _ ->
                 assertEquals("/opt/node24/bin/npm", exe)
-                assertTrue(args.contains("@deepseek-ai/dsh@0.2.2-rc.5"))
+                assertTrue(args.contains("@deepseek-ai/dsh@0.2.3-alpha.3"))
                 assertTrue(args.any { it.startsWith("--allow-scripts=") })
-                pkgJson.writeText("""{"version":"0.2.2-rc.5"}""")
+                pkgJson.writeText("""{"version":"0.2.3-alpha.3"}""")
                 ContainerLauncher.Result(0, "added 1 package", "")
             }
         )
 
-        val res = env.upgradeDshToVersion("0.2.2-rc.5")
+        val res = env.upgradeDshToVersion("0.2.3-alpha.3")
         assertTrue(res.isSuccess)
         val report = res.getOrThrow()
-        assertEquals("0.2.2-rc.1", report.previousVersion)
-        assertEquals("0.2.2-rc.5", report.installedVersion)
+        assertEquals("0.2.2-rc.5", report.previousVersion)
+        assertEquals("0.2.3-alpha.3", report.installedVersion)
         assertTrue(report.selfTestPassed)
         assertTrue(!report.snapshotId.isNullOrBlank())
     }
@@ -130,7 +139,7 @@ class EnvManagerTest {
             )
         )
         val dshTgz = buildSimpleTarGz(
-            "package.json" to ("""{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.5"}""" to 0x1A4),
+            "package.json" to ("""{"name":"@deepseek-ai/dsh","version":"0.2.3-alpha.3"}""" to 0x1A4),
             "lib/bin.js" to ("#!/usr/bin/env node\nconsole.log('ok');\n" to 0x1ED)
         )
         val caPem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n".toByteArray()
@@ -138,10 +147,10 @@ class EnvManagerTest {
         val manifestJson = """
             {
               "schemaVersion": 1,
-              "bundleVersion": "0.3.0-test",
+              "bundleVersion": "0.3.2-test",
               "ubuntuVersion": "24.04.5",
               "nodeVersion": "v24.22.3",
-              "dshVersion": "0.2.2-rc.5",
+              "dshVersion": "0.2.3-alpha.3",
               "minFreeSpaceMb": 1,
               "caCertAssetPath": "env/ca-certificates.crt",
               "archives": [
@@ -220,9 +229,9 @@ class EnvManagerTest {
 
         val m = result.getOrThrow()
         assertTrue(m.rootfsReady)
-        assertEquals("0.3.0-test", m.bundledEnvVersion)
+        assertEquals("0.3.2-test", m.bundledEnvVersion)
         assertEquals("v24.22.3", m.nodeVersion)
-        assertEquals("0.2.2-rc.5", m.dshVersion)
+        assertEquals("0.2.3-alpha.3", m.dshVersion)
         assertTrue(progressStages.contains(1) && progressStages.contains(4))
         assertTrue(createdLinks.any { it.first == "dsh" && it.second == "../lib/node_modules/@deepseek-ai/dsh/lib/bin.js" })
         assertTrue(File(env.rootfs, "etc/ssl/certs/ca-certificates.crt").exists())
@@ -269,6 +278,43 @@ class EnvManagerTest {
         assertTrue(patched.contains("if (this.moved.targets.size !== 0)"))
         // Second call must be a no-op (idempotent)
         assertEquals(null, EnvManager.patchDshBootResolutionSource(patched))
+
+        // DSH 0.2.3-alpha.3+ layout includes `bundlePlugins` right after `entries`
+        val sampleV023 = """
+            function prefixes(path) {
+            	const configured = resolve(path) + sep;
+            	const canonical = canonicalPath(path) + sep;
+            	return canonical === configured ? [configured] : [configured, canonical];
+            }
+            function compileResolution(resolution) {
+            	return {
+            		entries: new Map(resolution.entries.map((entry) => [entry.name, {
+            			...entry,
+            			realDir: canonicalPath(entry.packageDir)
+            		}])),
+            		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+            		profilesDir: resolution.profilesDir,
+            		profileDir: resolution.profileDir,
+            		profilePaths: prefixes(resolution.profilesDir),
+            		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+            		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],
+            		linkedPaths: resolution.linkedRoots.flatMap((root) => prefixes(root.realPath))
+            	};
+            }
+            function refresh() {
+            		const current = [];
+            		for (const entry of next.entries.values()) current.push(entry.realDir);
+            		for (const root of successor.linkedRoots) current.push(root.realPath);
+            		this.moved.forget(current);
+            }
+        """.trimIndent()
+        val patchedV023 = EnvManager.patchDshBootResolutionSource(sampleV023)
+        assertTrue(patchedV023 != null)
+        assertTrue(patchedV023!!.contains("dshn-profile-resolution-opt-v1"))
+        assertTrue(patchedV023.contains("bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),"))
+        assertTrue(patchedV023.contains("const linked = resolution.linkedRoots.length !== 0;"))
+        assertTrue(patchedV023.contains("if (this.moved.targets.size !== 0)"))
+        assertEquals(null, EnvManager.patchDshBootResolutionSource(patchedV023))
     }
 
     @Test

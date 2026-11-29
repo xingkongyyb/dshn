@@ -748,8 +748,8 @@ class EnvManager(
             name = "node_runtime",
             passed = nodeRes.exitCode == 0 && nodeVer.isNotEmpty() && nodeCompat,
             detail = when {
-                nodeVer.isNotEmpty() && nodeCompat -> "$nodeVer (>= $MIN_NODE_VERSION)"
-                nodeVer.isNotEmpty() -> "$nodeVer (requires >= $MIN_NODE_VERSION for DSH $TARGET_DSH_VERSION)"
+                nodeVer.isNotEmpty() && nodeCompat -> "$nodeVer (^$MIN_NODE_VERSION || >=26.13.1)"
+                nodeVer.isNotEmpty() -> "$nodeVer (requires ^$MIN_NODE_VERSION || >=26.13.1 for DSH $TARGET_DSH_VERSION)"
                 else -> "exit=${nodeRes.exitCode} ${nodeRes.stderr.take(120)}"
             }
         )
@@ -919,12 +919,12 @@ class EnvManager(
 
     companion object {
         const val BUNDLED_ENV_MANIFEST_ASSET = "env/bundle-manifest.json"
-        const val TARGET_DSH_VERSION = "0.2.2-rc.5"
-        const val MIN_NODE_VERSION = "24.9.0"
+        const val TARGET_DSH_VERSION = "0.2.3-alpha.3"
+        const val MIN_NODE_VERSION = "24.22.3"
         const val CURRENT_SESSION_FORMAT_VERSION = 4
         const val MAX_SUPPORTED_SESSION_FORMAT_VERSION = 10
         const val REQUIRED_ALLOW_SCRIPTS =
-            "@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs"
+            "@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
         private const val PROFILE_RES_OPT_MARKER = "/* dshn-profile-resolution-opt-v1 */"
 
         /**
@@ -991,7 +991,44 @@ class EnvManager(
          */
         internal fun patchDshBootResolutionSource(src: String): String? {
             if (src.contains(PROFILE_RES_OPT_MARKER)) return null
-            val targetHunk1 = """function prefixes(path) {
+            val targetHunk1V023 = """function prefixes(path) {
+	const configured = resolve(path) + sep;
+	const canonical = canonicalPath(path) + sep;
+	return canonical === configured ? [configured] : [configured, canonical];
+}
+function compileResolution(resolution) {
+	return {
+		entries: new Map(resolution.entries.map((entry) => [entry.name, {
+			...entry,
+			realDir: canonicalPath(entry.packageDir)
+		}])),
+		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+		profilesDir: resolution.profilesDir,
+		profileDir: resolution.profileDir,
+		profilePaths: prefixes(resolution.profilesDir),
+		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],"""
+            val replacementHunk1V023 = """$PROFILE_RES_OPT_MARKER
+function prefixes(path, realDir = canonicalPath(path)) {
+	const configured = resolve(path) + sep;
+	const canonical = realDir + sep;
+	return canonical === configured ? [configured] : [configured, canonical];
+}
+function compileResolution(resolution) {
+	const linked = resolution.linkedRoots.length !== 0;
+	const entries = resolution.entries.map((entry) => ({
+		...entry,
+		realDir: entry.scope === "installation" && !linked ? void 0 : canonicalPath(entry.packageDir)
+	}));
+	return {
+		entries: new Map(entries.map((entry) => [entry.name, entry])),
+		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+		profilesDir: resolution.profilesDir,
+		profileDir: resolution.profileDir,
+		profilePaths: prefixes(resolution.profilesDir),
+		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+		installationPaths: linked ? [...new Set(entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir, entry.realDir)))] : [],"""
+            val targetHunk1Legacy = """function prefixes(path) {
 	const configured = resolve(path) + sep;
 	const canonical = canonicalPath(path) + sep;
 	return canonical === configured ? [configured] : [configured, canonical];
@@ -1007,7 +1044,7 @@ function compileResolution(resolution) {
 		profilePaths: prefixes(resolution.profilesDir),
 		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
 		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],"""
-            val replacementHunk1 = """$PROFILE_RES_OPT_MARKER
+            val replacementHunk1Legacy = """$PROFILE_RES_OPT_MARKER
 function prefixes(path, realDir = canonicalPath(path)) {
 	const configured = resolve(path) + sep;
 	const canonical = realDir + sep;
@@ -1036,8 +1073,13 @@ function compileResolution(resolution) {
 			for (const root of successor.linkedRoots) current.push(root.realPath);
 			this.moved.forget(current);
 		}"""
-            if (!src.contains(targetHunk1) || !src.contains(targetHunk2)) return null
-            return src.replaceFirst(targetHunk1, replacementHunk1).replaceFirst(targetHunk2, replacementHunk2)
+            if (!src.contains(targetHunk2)) return null
+            val patchedHunk1 = when {
+                src.contains(targetHunk1V023) -> src.replaceFirst(targetHunk1V023, replacementHunk1V023)
+                src.contains(targetHunk1Legacy) -> src.replaceFirst(targetHunk1Legacy, replacementHunk1Legacy)
+                else -> return null
+            }
+            return patchedHunk1.replaceFirst(targetHunk2, replacementHunk2)
         }
 
         private val BUNDLED_ASSETS = listOf(
@@ -1048,11 +1090,20 @@ function compileResolution(resolution) {
             "dshn-pty-runner.mjs" to true
         )
 
+        /**
+         * Matches `@deepseek-ai/dsh@0.2.3-alpha.3` engine floor: `^24.22.3 || >=26.13.1`.
+         */
         fun isNodeVersionCompatible(versionText: String): Boolean {
             val m = Regex("""v?(\d+)\.(\d+)\.(\d+)""").find(versionText) ?: return false
             val maj = m.groupValues[1].toIntOrNull() ?: return false
             val min = m.groupValues[2].toIntOrNull() ?: return false
-            return maj > 24 || (maj == 24 && min >= 9)
+            val pat = m.groupValues[3].toIntOrNull() ?: return false
+            return when {
+                maj == 24 -> min > 22 || (min == 22 && pat >= 3)
+                maj == 26 -> min > 13 || (min == 13 && pat >= 1)
+                maj > 26 -> true
+                else -> false
+            }
         }
 
         fun isDshVersionAtTarget(installed: String, target: String = TARGET_DSH_VERSION): Boolean {
