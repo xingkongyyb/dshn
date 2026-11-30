@@ -90,4 +90,12 @@ class ModelPickerMenuLogicTest {
         // Tiny screen: the menu never gets wider than the screen minus margins.
         assertEquals(296f, modelMenuLayout(320, 640, 1f).listWidth.value, 0.01f)
     }
+
+    @Test
+    fun composerChipRowAvailableWidthSubtractsComposerChrome() {
+        // Composer chrome (outer Surface + inner Column padding) consumes 44dp either side.
+        assertEquals(316, composerChipRowAvailableWidthDp(360))
+        assertEquals(349, composerChipRowAvailableWidthDp(393))
+        assertEquals(367, composerChipRowAvailableWidthDp(411))
+    }
 }

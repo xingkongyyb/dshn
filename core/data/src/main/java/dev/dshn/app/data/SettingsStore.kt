@@ -40,6 +40,13 @@ enum class AppLocaleMode { SYSTEM, EN, ZH }
 @Serializable
 enum class AdbTransportMode { AUTO, PLAIN_TCP, TLS }
 
+/**
+ * Speech-to-text engine preference: AUTO prefers DeepSeek Cloud ASR and falls back to the Android
+ * system recognizer when cloud ASR is unusable or fails; CLOUD/SYSTEM pin one engine explicitly.
+ */
+@Serializable
+enum class AsrMode { AUTO, CLOUD, SYSTEM }
+
 @Serializable
 enum class VirtualDisplayResolutionPreset(
     val width: Int,
@@ -100,7 +107,13 @@ data class AppSettings(
     /** Last visited step index inside the first-run setup wizard. */
     val setupWizardStep: Int = 0,
     /** Container working directory used for new chats. */
-    val defaultCwd: String = "/root"
+    val defaultCwd: String = "/root",
+    /** Voice output engine: `"stella"` / `"tide"` (DeepSeek preview voices) or `"system"` (Android TTS). */
+    val ttsVoice: String = "stella",
+    /** Automatically read assistant replies aloud as they complete. */
+    val autoReadAloud: Boolean = false,
+    /** Speech-to-text engine preference (AUTO prefers DeepSeek Cloud ASR with system fallback). */
+    val asrMode: AsrMode = AsrMode.AUTO
 )
 
 /**

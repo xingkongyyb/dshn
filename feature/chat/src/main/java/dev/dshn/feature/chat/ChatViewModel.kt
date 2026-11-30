@@ -8,9 +8,11 @@ import androidx.lifecycle.viewModelScope
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AppSettings
+import dev.dshn.app.data.AsrMode
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.runtime.AsrEngine
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
@@ -136,6 +138,14 @@ class ChatViewModel(
 
     fun startSystemSpeechDictation(isZh: Boolean, onTranscript: (String) -> Unit) =
         voiceManager.startSystemSpeechDictation(isZh, onTranscript)
+
+    /** Ends an active system-recognizer dictation session early (see [VoiceManager.finishSystemDictation]). */
+    fun finishSystemDictation() = voiceManager.finishSystemDictation()
+
+    /** Which engine the next mic tap should use; see [VoiceManager.resolveAsrEngineForNextTap]. */
+    fun resolveAsrEngineForNextTap(): AsrEngine = voiceManager.resolveAsrEngineForNextTap()
+
+    fun setAsrMode(mode: AsrMode) = voiceManager.setAsrMode(mode)
 
     fun toggleReadAloud(messageId: String, markdownText: String, isZh: Boolean) =
         voiceManager.toggleReadAloud(messageId, markdownText, isZh)

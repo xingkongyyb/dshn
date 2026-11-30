@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.runtime.AsrEngine
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BundledEnvProgressCard
@@ -143,10 +144,17 @@ fun ChatScreen(
     }
 
     fun requestVoiceWithPermission(mode: String) {
+        // The mic button always requests "cloud", but AUTO mode may have already degraded to the
+        // system recognizer this session (or have no usable cloud credential/runtime at all), so the
+        // actual engine used can differ from what was asked for -- resolve it before acting.
+        val resolvedMode = if (mode == "system") "system" else when (vm.resolveAsrEngineForNextTap()) {
+            AsrEngine.SYSTEM -> "system"
+            AsrEngine.CLOUD -> mode
+        }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {
-            if (mode == "system") {
+            if (resolvedMode == "system") {
                 vm.startSystemSpeechDictation(isZh) { text ->
                     input = if (input.isBlank()) text else "$input $text"
                 }
@@ -154,7 +162,7 @@ fun ChatScreen(
                 vm.startVoiceRecording()
             }
         } else {
-            pendingVoiceAction = mode
+            pendingVoiceAction = resolvedMode
             recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -353,10 +361,13 @@ fun ChatScreen(
                             input = if (input.isBlank()) transcript else "$input $transcript"
                         }
                     },
+                    onFinishSystemDictation = { vm.finishSystemDictation() },
                     onCancelVoiceRecording = { vm.cancelVoiceRecording() },
                     onStartSystemDictation = { requestVoiceWithPermission("system") },
                     onSetTtsVoice = { vm.setTtsVoice(it) },
                     onSetAutoReadAloud = { vm.setAutoReadAloud(it) },
+                    onSetAsrMode = { vm.setAsrMode(it) },
+                    currentAsrEngine = vm.resolveAsrEngineForNextTap(),
                     onStopSpeaking = { vm.stopSpeaking() },
                     enabled = !readOnly,
                     canSend = canChat && (input.isNotBlank() || pendingImages.isNotEmpty()),

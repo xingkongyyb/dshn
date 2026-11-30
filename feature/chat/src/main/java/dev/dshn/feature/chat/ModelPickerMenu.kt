@@ -67,6 +67,14 @@ internal typealias SetConfigOption = (configId: String, value: String, onResult:
 internal const val MODEL_MENU_TWO_PANE_MIN_WIDTH_DP = 600
 internal const val MODEL_MENU_TWO_PANE_MIN_HEIGHT_DP = 480
 
+/**
+ * Horizontal space the composer's full-width scrollable chip row has available, after the composer
+ * card's own chrome (outer [Surface] `padding(horizontal = 12.dp)` + inner [Column]
+ * `padding(start = 12.dp, end = 8.dp)`, 44dp total) is subtracted. Used only for a plain-JUnit sanity
+ * check of that chrome budget; Compose's own `Modifier.weight(1f)` does the real layout.
+ */
+internal fun composerChipRowAvailableWidthDp(screenWidthDp: Int): Int = screenWidthDp - 44
+
 /** Widths of the model menu's panes; [twoPane] is false when two panes would not fit comfortably. */
 internal data class ModelMenuLayout(val twoPane: Boolean, val listWidth: Dp, val effortWidth: Dp)
 
@@ -320,7 +328,7 @@ private fun MenuChip(icon: ImageVector, label: String, expanded: Boolean, tag: S
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 260.dp)
+                modifier = Modifier.widthIn(min = 72.dp, max = 200.dp)
             )
             Icon(
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,

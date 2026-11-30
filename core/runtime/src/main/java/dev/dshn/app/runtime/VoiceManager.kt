@@ -14,6 +14,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import dev.dshn.app.data.AsrMode
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
@@ -51,6 +52,13 @@ data class VoiceUiState(
     /** `"stella"` (DeepSeek female), `"tide"` (DeepSeek male), or `"system"` (Android TTS). */
     val ttsVoice: String = VOICE_STELLA,
     val autoReadAloud: Boolean = false,
+    /** User's speech-recognition engine preference; persisted in [SettingsStore]. */
+    val asrMode: AsrMode = AsrMode.AUTO,
+    /** Which engine the current/last recording or dictation session actually used. */
+    val activeEngine: AsrEngine? = null,
+    /** True once a cloud ASR attempt has failed for the still-active recording; drives the inline
+     *  "use system voice input" suggestion and (in AUTO mode) the one-time auto-degrade banner. */
+    val cloudAsrFailed: Boolean = false,
     val lastEngine: String = "",
     val error: String? = null
 ) {
@@ -75,8 +83,11 @@ class VoiceManager(
     private val scope: CoroutineScope
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val _state = MutableStateFlow(VoiceUiState())
+    private val _state = MutableStateFlow(VoiceUiState().seededFrom(settingsStore.current()))
     val state: StateFlow<VoiceUiState> = _state.asStateFlow()
+
+    /** Set once an AUTO-mode cloud ASR failure has routed this app session to the system recognizer. */
+    private val autoDegradedToSystem = AtomicBoolean(false)
 
     private val recordingActive = AtomicBoolean(false)
     private var recordJob: Job? = null
@@ -98,14 +109,54 @@ class VoiceManager(
             else -> VoiceUiState.VOICE_STELLA
         }
         _state.value = _state.value.copy(ttsVoice = clean)
+        settingsStore.update { it.copy(ttsVoice = clean) }
     }
 
     fun setAutoReadAloud(enabled: Boolean) {
         _state.value = _state.value.copy(autoReadAloud = enabled)
+        settingsStore.update { it.copy(autoReadAloud = enabled) }
+    }
+
+    /**
+     * Updates the speech-recognition engine preference and persists it. Changing the mode always
+     * clears the AUTO-mode session degrade flag, so the user gets a fresh cloud attempt next time.
+     */
+    fun setAsrMode(mode: AsrMode) {
+        autoDegradedToSystem.set(false)
+        _state.value = _state.value.copy(asrMode = mode, cloudAsrFailed = false)
+        settingsStore.update { it.copy(asrMode = mode) }
+    }
+
+    /**
+     * Which engine the *next* mic tap should use, per [resolveAsrEngine]. Call this right before
+     * starting a recording/dictation session (the caller, e.g. ChatScreen, branches on the result).
+     */
+    fun resolveAsrEngineForNextTap(): AsrEngine {
+        val runtimeState = runtimeController.status.value.state
+        val runtimeUsable = runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED
+        val hasCredential = settingsStore.hasApiKey.value || settingsStore.hasDeepSeekAccount.value
+        return resolveAsrEngine(
+            mode = _state.value.asrMode,
+            degradedToSystem = autoDegradedToSystem.get(),
+            runtimeUsable = runtimeUsable,
+            hasCredential = hasCredential
+        )
+    }
+
+    /**
+     * Ends an active system-recognizer dictation session early by asking Android's [SpeechRecognizer]
+     * to stop listening (it then finishes and delivers `onResults` normally), instead of the dead
+     * no-op that calling [stopRecordingAndTranscribe] produces for a system session (that function only
+     * acts on the raw-AudioRecord [recordingActive] flag, which a system dictation session never sets).
+     * Returns false when there is no active system recognizer to stop.
+     */
+    fun finishSystemDictation(): Boolean {
+        val recognizer = systemRecognizer ?: return false
+        return runCatching { recognizer.stopListening() }.isSuccess
     }
 
     fun clearError() {
-        _state.value = _state.value.copy(error = null)
+        _state.value = _state.value.copy(error = null, cloudAsrFailed = false)
     }
 
     /**
@@ -154,7 +205,9 @@ class VoiceManager(
             transcribing = false,
             amplitude = 0f,
             durationMs = 0L,
-            error = null
+            error = null,
+            activeEngine = AsrEngine.CLOUD,
+            cloudAsrFailed = false
         )
 
         recordJob = scope.launch(Dispatchers.IO) {
@@ -195,7 +248,8 @@ class VoiceManager(
             recording = false,
             transcribing = false,
             amplitude = 0f,
-            durationMs = 0L
+            durationMs = 0L,
+            cloudAsrFailed = false
         )
     }
 
@@ -240,9 +294,26 @@ class VoiceManager(
                     }
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "语音识别失败"
-                    _state.value = _state.value.copy(transcribing = false, error = msg)
-                    statusBannerBus.showLocalized("语音识别失败：$msg", "Speech recognition failed: $msg")
+                    val rawMsg = err.message ?: "语音识别失败"
+                    val friendly = friendlyAsrErrorMessage(rawMsg, statusBannerBus.isZh())
+                    val wasCloudAttempt = _state.value.activeEngine == AsrEngine.CLOUD
+                    val autoDegradeNow = wasCloudAttempt &&
+                        _state.value.asrMode == AsrMode.AUTO &&
+                        autoDegradedToSystem.compareAndSet(false, true)
+                    _state.value = _state.value.copy(
+                        transcribing = false,
+                        error = friendly,
+                        cloudAsrFailed = wasCloudAttempt
+                    )
+                    if (autoDegradeNow) {
+                        statusBannerBus.showLocalized(
+                            "云端语音识别暂时不可用，已自动切换到系统语音识别；请重新说一次",
+                            "Cloud speech recognition is temporarily unavailable; switched to system voice " +
+                                "input automatically -- please speak again"
+                        )
+                    } else {
+                        statusBannerBus.showLocalized("语音识别失败：$friendly", "Speech recognition failed: $friendly")
+                    }
                 }
             )
         }
@@ -265,7 +336,14 @@ class VoiceManager(
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
             systemRecognizer = recognizer
             systemRecognizerCallback = onTranscript
-            _state.value = _state.value.copy(recording = true, transcribing = false, durationMs = 0L, error = null)
+            _state.value = _state.value.copy(
+                recording = true,
+                transcribing = false,
+                durationMs = 0L,
+                error = null,
+                activeEngine = AsrEngine.SYSTEM,
+                cloudAsrFailed = false
+            )
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}

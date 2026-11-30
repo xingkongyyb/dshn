@@ -119,4 +119,34 @@ class SettingsStoreTest {
         val reloadedAsk = SettingsStore(filesDir, xorCipher)
         assertEquals(AcpApprovalPolicy.ASK_EVERY_TIME, reloadedAsk.current().acpApprovalPolicy)
     }
+
+    @Test
+    fun voicePreferencesPersistAcrossReloads() {
+        val filesDir = tmp.newFolder("files-voice")
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals("stella", store.current().ttsVoice)
+        assertFalse(store.current().autoReadAloud)
+        assertEquals(AsrMode.AUTO, store.current().asrMode)
+
+        store.update { it.copy(ttsVoice = "tide", autoReadAloud = true, asrMode = AsrMode.SYSTEM) }
+        val reloaded = SettingsStore(filesDir, xorCipher)
+        assertEquals("tide", reloaded.current().ttsVoice)
+        assertTrue(reloaded.current().autoReadAloud)
+        assertEquals(AsrMode.SYSTEM, reloaded.current().asrMode)
+    }
+
+    @Test
+    fun legacySettingsJsonWithoutVoiceKeysLoadsWithDefaults() {
+        val filesDir = tmp.newFolder("files-legacy-voice")
+        val securityDir = File(filesDir, "security")
+        securityDir.mkdirs()
+        // Hand-crafted settings.json from before ttsVoice/autoReadAloud/asrMode existed.
+        File(securityDir, "settings.json").writeText(
+            """{"permissionMode":"WORKSPACE_WRITE","selectedModel":"deepseek-flash"}"""
+        )
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals("stella", store.current().ttsVoice)
+        assertFalse(store.current().autoReadAloud)
+        assertEquals(AsrMode.AUTO, store.current().asrMode)
+    }
 }

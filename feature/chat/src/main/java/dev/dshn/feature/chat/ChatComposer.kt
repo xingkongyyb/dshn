@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,7 +44,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -62,6 +68,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
+import dev.dshn.app.data.AsrMode
+import dev.dshn.app.runtime.AsrEngine
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionApprovalSnapshot
@@ -155,10 +163,13 @@ internal fun Composer(
     onRemoveImage: (String) -> Unit,
     onStartVoiceRecording: () -> Unit,
     onStopVoiceAndTranscribe: () -> Unit,
+    onFinishSystemDictation: () -> Unit,
     onCancelVoiceRecording: () -> Unit,
     onStartSystemDictation: () -> Unit,
     onSetTtsVoice: (String) -> Unit,
     onSetAutoReadAloud: (Boolean) -> Unit,
+    onSetAsrMode: (AsrMode) -> Unit,
+    currentAsrEngine: AsrEngine,
     onStopSpeaking: () -> Unit,
     enabled: Boolean,
     canSend: Boolean,
@@ -267,7 +278,10 @@ internal fun Composer(
                                 Icon(Icons.Rounded.Close, contentDescription = tr("取消录音", "Cancel"), modifier = Modifier.size(18.dp))
                             }
                             Surface(
-                                onClick = onStopVoiceAndTranscribe,
+                                onClick = {
+                                    if (voiceState.activeEngine == AsrEngine.SYSTEM) onFinishSystemDictation()
+                                    else onStopVoiceAndTranscribe()
+                                },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
@@ -289,6 +303,43 @@ internal fun Composer(
                                 tr("正在识别语音并插入输入框…", "Transcribing speech to draft…"),
                                 style = MaterialTheme.typography.labelMedium
                             )
+                        }
+                    }
+                }
+            }
+
+            // Cloud ASR failed: offer a one-tap switch to the system recognizer (the user must speak
+            // again -- cloud audio cannot be replayed into the system recognizer). AUTO mode shows this
+            // alongside the one-time auto-switch banner from VoiceManager; CLOUD mode never auto-switches
+            // and relies entirely on this inline action.
+            val voiceCloudFailedError = voiceState.error
+            if (!voiceState.recording && !voiceState.transcribing && voiceState.cloudAsrFailed && voiceCloudFailedError != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp)
+                        .testTag("chat_voice_cloud_failed_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            voiceCloudFailedError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            onClick = onStartSystemDictation,
+                            modifier = Modifier.testTag("chat_voice_use_system_action")
+                        ) {
+                            Text(tr("改用系统语音识别", "Use system voice"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -322,43 +373,24 @@ internal fun Composer(
                     }
                 }
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // Row A: full-width config chips for the model/effort, any other ACP options and the
+            // context usage ring. Kept in its own row -- rather than sharing one row with the fixed-size
+            // image/voice/send controls below -- so the model chip gets the composer's full content
+            // width instead of whatever is left over (which used to hard-clip it on 360dp phones).
+            if (!readOnly) {
+                ComposerChipScroller(
+                    modifier = Modifier.fillMaxWidth(),
+                    rowTag = "composer_chip_row",
+                    hintTag = "composer_chip_scroll_hint"
                 ) {
-                    if (!readOnly) {
-                        key(configKey) {
-                            val groups = groupComposerConfigOptions(configOptions)
-                            groups.model?.let { ModelEffortMenuChip(it, groups.effort, onSetOption) }
-                            for (opt in groups.others) {
-                                key(opt.id) { OptionMenuChip(opt, onSetOption) }
-                            }
-                            ApprovalPolicyMenuChip(
-                                policy = approvalPolicy,
-                                sessionApprovals = sessionApprovals,
-                                sessionAttached = sessionAttached,
-                                onSetPolicy = onSetApprovalPolicy,
-                                onToggleSessionTrustAll = onToggleSessionTrustAll,
-                                onRevokeTool = onRevokeToolApproval,
-                                onClearSessionApprovals = onClearSessionApprovals
-                            )
-                            VoiceSettingsMenuChip(
-                                voiceState = voiceState,
-                                onSetTtsVoice = onSetTtsVoice,
-                                onSetAutoReadAloud = onSetAutoReadAloud,
-                                onStartSystemDictation = onStartSystemDictation,
-                                onStopSpeaking = onStopSpeaking
-                            )
+                    key(configKey) {
+                        val groups = groupComposerConfigOptions(configOptions)
+                        groups.model?.let { ModelEffortMenuChip(it, groups.effort, onSetOption) }
+                        for (opt in groups.others) {
+                            key(opt.id) { OptionMenuChip(opt, onSetOption) }
                         }
                     }
-                }
-                Spacer(Modifier.width(4.dp))
-                if (!readOnly && (usageSize > 0L || sessionAttached)) {
-                    key(configKey) {
+                    if (usageSize > 0L || sessionAttached) {
                         ContextUsageMenuChip(
                             used = usageUsed,
                             size = usageSize,
@@ -370,40 +402,88 @@ internal fun Composer(
                         )
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+            }
+
+            // Row B: image attach + voice input on the left, send/stop on the right, and the approval
+            // policy + voice settings chips in the gap between them, so those two entries stay visible
+            // on 360dp phones (they only scroll, with a fade hint, when large fonts make them too wide).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("composer_action_row"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!readOnly) {
+                        IconButton(
+                            onClick = onPickImages,
+                            enabled = enabled && !streaming && !attachingImage,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("chat_attach_image_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = tr("添加图片（识图）", "Attach image (vision)"),
+                                tint = if (pendingImages.isNotEmpty()) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                when {
+                                    !voiceState.recording -> onStartVoiceRecording()
+                                    // System dictation has its own recognizer; the cloud stop path is a no-op for it.
+                                    voiceState.activeEngine == AsrEngine.SYSTEM -> onFinishSystemDictation()
+                                    else -> onStopVoiceAndTranscribe()
+                                }
+                            },
+                            enabled = enabled && !voiceState.transcribing,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("chat_voice_input_button")
+                        ) {
+                            Icon(
+                                if (voiceState.recording) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                                contentDescription = tr("语音输入", "Voice input"),
+                                tint = if (voiceState.recording) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                }
                 if (!readOnly) {
-                    IconButton(
-                        onClick = onPickImages,
-                        enabled = enabled && !streaming && !attachingImage,
+                    ComposerChipScroller(
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("chat_attach_image_button")
+                            .weight(1f)
+                            .padding(start = 2.dp, end = 6.dp),
+                        rowTag = "composer_action_chips",
+                        hintTag = "composer_action_chips_scroll_hint"
                     ) {
-                        Icon(
-                            Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = tr("添加图片（识图）", "Attach image (vision)"),
-                            tint = if (pendingImages.isNotEmpty()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
+                        ApprovalPolicyMenuChip(
+                            policy = approvalPolicy,
+                            sessionApprovals = sessionApprovals,
+                            sessionAttached = sessionAttached,
+                            onSetPolicy = onSetApprovalPolicy,
+                            onToggleSessionTrustAll = onToggleSessionTrustAll,
+                            onRevokeTool = onRevokeToolApproval,
+                            onClearSessionApprovals = onClearSessionApprovals
+                        )
+                        VoiceSettingsMenuChip(
+                            voiceState = voiceState,
+                            currentAsrEngine = currentAsrEngine,
+                            onSetTtsVoice = onSetTtsVoice,
+                            onSetAutoReadAloud = onSetAutoReadAloud,
+                            onSetAsrMode = onSetAsrMode,
+                            onStartSystemDictation = onStartSystemDictation,
+                            onStopSpeaking = onStopSpeaking
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            if (voiceState.recording) onStopVoiceAndTranscribe()
-                            else onStartVoiceRecording()
-                        },
-                        enabled = enabled && !voiceState.transcribing,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("chat_voice_input_button")
-                    ) {
-                        Icon(
-                            if (voiceState.recording) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
-                            contentDescription = tr("语音输入", "Voice input"),
-                            tint = if (voiceState.recording) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
                 val sendEnabled = streaming || canSend
                 Surface(
@@ -425,6 +505,48 @@ internal fun Composer(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * One horizontally scrollable row of composer chips. When the chips are wider than the row, a fade
+ * at the trailing edge hints that more can be scrolled into view (testTag [hintTag]).
+ */
+@Composable
+private fun ComposerChipScroller(
+    modifier: Modifier,
+    rowTag: String,
+    hintTag: String,
+    content: @Composable RowScope.() -> Unit
+) {
+    val semantic = LocalDshnColors.current
+    val scroll = rememberScrollState()
+    val showHint by remember { derivedStateOf { scroll.canScrollForward } }
+    Box(modifier = modifier.height(IntrinsicSize.Min)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scroll)
+                .testTag(rowTag),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            content()
+            // Trailing room so the fade never covers the last chip once it is scrolled into view.
+            Spacer(Modifier.width(if (showHint) 14.dp else 0.dp))
+        }
+        if (showHint) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(20.dp)
+                    .fillMaxHeight()
+                    .testTag(hintTag)
+                    .background(
+                        Brush.horizontalGradient(listOf(semantic.composerBg.copy(alpha = 0f), semantic.composerBg))
+                    )
+            )
         }
     }
 }
@@ -474,8 +596,10 @@ private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
 @Composable
 private fun VoiceSettingsMenuChip(
     voiceState: VoiceUiState,
+    currentAsrEngine: AsrEngine,
     onSetTtsVoice: (String) -> Unit,
     onSetAutoReadAloud: (Boolean) -> Unit,
+    onSetAsrMode: (AsrMode) -> Unit,
     onStartSystemDictation: () -> Unit,
     onStopSpeaking: () -> Unit
 ) {
@@ -485,6 +609,8 @@ private fun VoiceSettingsMenuChip(
     val label = when {
         activeSpeaking -> tr("正在朗读", "Speaking")
         voiceState.autoReadAloud -> tr("自动朗读", "Auto read")
+        voiceState.asrMode == AsrMode.SYSTEM -> tr("系统语音识别", "System ASR")
+        currentAsrEngine == AsrEngine.SYSTEM -> tr("语音·系统", "Voice · System")
         voiceState.ttsVoice == VoiceUiState.VOICE_TIDE -> tr("语音 · Tide", "Voice · Tide")
         voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM -> tr("系统语音", "System TTS")
         else -> tr("语音", "Voice")
@@ -557,8 +683,56 @@ private fun VoiceSettingsMenuChip(
                 onClick = { onSetTtsVoice(VoiceUiState.VOICE_SYSTEM); expanded = false }
             )
             HorizontalDivider()
+            Text(
+                tr(
+                    "语音识别引擎 · 当前：" + when {
+                        currentAsrEngine == AsrEngine.CLOUD -> "云端"
+                        voiceState.asrMode == AsrMode.AUTO -> "系统（自动选择）"
+                        else -> "系统"
+                    },
+                    "Speech recognition · Active: " + when {
+                        currentAsrEngine == AsrEngine.CLOUD -> "Cloud"
+                        voiceState.asrMode == AsrMode.AUTO -> "System (auto)"
+                        else -> "System"
+                    }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
+            )
             DropdownMenuItem(
-                text = { Text(tr("使用系统语音听写 (免 Key)", "Android System Dictation")) },
+                text = { Text(tr("自动（优先云端，失败用系统）", "Auto (cloud first, then system)")) },
+                leadingIcon = {
+                    if (voiceState.asrMode == AsrMode.AUTO) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                modifier = Modifier.testTag("chat_voice_menu_asr_mode_auto"),
+                onClick = { onSetAsrMode(AsrMode.AUTO); expanded = false }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("仅 DeepSeek 云端", "DeepSeek Cloud only")) },
+                leadingIcon = {
+                    if (voiceState.asrMode == AsrMode.CLOUD) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                modifier = Modifier.testTag("chat_voice_menu_asr_mode_cloud"),
+                onClick = { onSetAsrMode(AsrMode.CLOUD); expanded = false }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("仅系统语音识别", "System recognition only")) },
+                leadingIcon = {
+                    if (voiceState.asrMode == AsrMode.SYSTEM) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                modifier = Modifier.testTag("chat_voice_menu_asr_mode_system"),
+                onClick = { onSetAsrMode(AsrMode.SYSTEM); expanded = false }
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("立即用系统语音听写 (免 Key)", "Dictate now with system voice")) },
                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 onClick = { expanded = false; onStartSystemDictation() }
             )
