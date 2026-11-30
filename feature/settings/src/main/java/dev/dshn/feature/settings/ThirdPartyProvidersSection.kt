@@ -577,86 +577,86 @@ private fun ThirdPartyProviderCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     for (model in visibleModels) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onToggleModel(model.id, !model.enabled) }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(vertical = 2.dp)
                         ) {
-                            Checkbox(
-                                checked = model.enabled,
-                                onCheckedChange = { onToggleModel(model.id, it) }
-                            )
-                            Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = model.enabled,
+                                    onCheckedChange = { onToggleModel(model.id, it) }
+                                )
                                 Text(
                                     model.id,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontFamily = FontFamily.Monospace,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(model)
-                                val maxOut = ModelCapabilityCatalog.effectiveMaxTokens(model)
-                                val meta = buildList {
-                                    add("${ctxWin / 1000}K / ${maxOut / 1000}K")
-                                    if (model.supportsTools) add(tr("工具", "Tools"))
-                                    if (model.supportsImage) add(tr("识图", "Vision"))
-                                    if (model.supportsAudio) add(tr("语音", "Audio"))
-                                    if (model.supportsReasoning) add(tr("思考", "Reason"))
-                                }.joinToString(" · ")
-                                Text(
-                                    meta,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { editingModel = model },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Tune,
-                                    contentDescription = tr("配置上下文与工具", "Configure context & tools"),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            if (hasKey) {
                                 IconButton(
-                                    onClick = { onTestModel(model.id) },
+                                    onClick = { editingModel = model },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
-                                        Icons.Rounded.PlayArrow,
-                                        contentDescription = tr("测试此模型", "Test model"),
+                                        Icons.Rounded.Tune,
+                                        contentDescription = tr("配置上下文与工具", "Configure context & tools"),
                                         modifier = Modifier.size(16.dp),
-                                        tint = semantic.success
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (hasKey) {
+                                    IconButton(
+                                        onClick = { onTestModel(model.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = tr("测试此模型", "Test model"),
+                                            modifier = Modifier.size(16.dp),
+                                            tint = semantic.success
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemoveModel(model.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = tr("移除模型", "Remove model"),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { onRemoveModel(model.id) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Delete,
-                                    contentDescription = tr("移除模型", "Remove model"),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(model)
+                            val maxOut = ModelCapabilityCatalog.effectiveMaxTokens(model)
+                            val meta = buildList {
+                                add("${ctxWin / 1000}K / ${maxOut / 1000}K")
+                                if (model.supportsTools) add(tr("工具", "Tools"))
+                                if (model.supportsImage) add(tr("识图", "Vision"))
+                                if (model.supportsAudio) add(tr("语音", "Audio"))
+                                if (model.supportsReasoning) add(tr("思考", "Reason"))
+                            }.joinToString(" · ")
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 48.dp)
+                            )
                         }
                     }
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = manualModelDraft,
@@ -666,21 +666,27 @@ private fun ThirdPartyProviderCard(
                     placeholder = { Text("gpt-4o / gemini-2.5-pro") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
-                FilterChip(
-                    selected = manualSupportsImage,
-                    onClick = { manualSupportsImage = !manualSupportsImage },
-                    label = { Text("Vision", style = MaterialTheme.typography.labelSmall) }
-                )
-                FilledTonalButton(
-                    enabled = manualModelDraft.isNotBlank(),
-                    onClick = {
-                        onAddManualModel(manualModelDraft, manualSupportsImage)
-                        manualModelDraft = ""
-                        manualSupportsImage = false
-                    }
-                ) { Text(tr("添加", "Add")) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    FilterChip(
+                        selected = manualSupportsImage,
+                        onClick = { manualSupportsImage = !manualSupportsImage },
+                        label = { Text("Vision", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilledTonalButton(
+                        enabled = manualModelDraft.isNotBlank(),
+                        onClick = {
+                            onAddManualModel(manualModelDraft, manualSupportsImage)
+                            manualModelDraft = ""
+                            manualSupportsImage = false
+                        }
+                    ) { Text(tr("添加", "Add")) }
+                }
             }
 
             if (enabledModelsCount > 0 && hasKey && provider.enabled) {

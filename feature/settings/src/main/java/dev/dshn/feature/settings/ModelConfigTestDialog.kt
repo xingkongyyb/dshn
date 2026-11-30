@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -129,7 +128,8 @@ internal fun ThirdPartyModelEditorDialog(
                 Text(tr("上下文窗口 (Context Window)", "Context Window (tokens)"), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((label, value) in listOf("32K" to 32_768, "64K" to 65_536, "128K" to 128_000, "200K" to 200_000, "1M" to 1_048_576)) {
-                        AssistChip(
+                        FilterChip(
+                            selected = contextDraft.trim().toIntOrNull() == value,
                             onClick = { contextDraft = value.toString() },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                         )
@@ -148,7 +148,8 @@ internal fun ThirdPartyModelEditorDialog(
                 Text(tr("单次最大输出 (Max Tokens)", "Max Output Tokens"), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((label, value) in listOf("4K" to 4_096, "8K" to 8_192, "16K" to 16_384, "32K" to 32_768, "64K" to 65_536)) {
-                        AssistChip(
+                        FilterChip(
+                            selected = maxTokDraft.trim().toIntOrNull() == value,
                             onClick = { maxTokDraft = value.toString() },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                         )
@@ -256,25 +257,30 @@ internal fun ThirdPartyModelEditorDialog(
                 }
             }
         },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
-                OutlinedButton(
-                    onClick = {
-                        val edited = buildEdited()
-                        onSave(edited)
-                        onTestModel(edited)
-                    }
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr("保存并测试", "Save & Test"))
-                }
-            }
-        },
+        dismissButton = null,
         confirmButton = {
-            Button(onClick = { onSave(buildEdited()) }) {
-                Text(tr("保存", "Save"))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val edited = buildEdited()
+                            onSave(edited)
+                            onTestModel(edited)
+                        }
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr("保存并测试", "Save & Test"))
+                    }
+                    Button(onClick = { onSave(buildEdited()) }) {
+                        Text(tr("保存", "Save"))
+                    }
+                }
             }
         }
     )
