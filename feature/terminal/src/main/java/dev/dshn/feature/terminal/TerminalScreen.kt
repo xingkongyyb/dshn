@@ -81,6 +81,7 @@ fun TerminalScreen(
     var rawKeys by remember(terminalMode) { mutableStateOf(terminalMode == TerminalShellMode.CONTAINER_UBUNTU) }
     var lineDraft by remember { mutableStateOf("") }
     var lastRawField by remember { mutableStateOf(TextFieldValue(" ", selection = TextRange(1))) }
+    var rawFieldComposing by remember { mutableStateOf(false) }
     val vScroll = rememberScrollState()
 
     LaunchedEffect(output.length) {
@@ -237,20 +238,24 @@ fun TerminalScreen(
                         onValueChange = { next ->
                             if (!running) {
                                 lastRawField = TextFieldValue(" ", selection = TextRange(1))
+                                rawFieldComposing = false
                                 return@OutlinedTextField
                             }
-                            val text = next.text
-                            when {
-                                text.isEmpty() -> sendKey("\u007F")
-                                text.length > 1 -> {
-                                    val delta = if (text.startsWith(" ")) text.substring(1) else text
-                                    for (c in delta) {
-                                        if (c == '\n') sendKey("\r") else sendKey(c.toString())
-                                    }
-                                }
-                                text != " " -> sendKey(text)
+                            val composing = next.composition != null
+                            val step = reduceRawKeyChange(
+                                next.text,
+                                hasActiveComposition = composing,
+                                previousHadComposition = rawFieldComposing
+                            )
+                            rawFieldComposing = composing
+                            step.bytesToSend?.let { sendKey(it) }
+                            lastRawField = if (step.resetField) {
+                                TextFieldValue(" ", selection = TextRange(1), composition = null)
+                            } else {
+                                // Still composing (e.g. pinyin candidate preview): show it like a
+                                // normal text field instead of fighting the IME.
+                                next
                             }
-                            lastRawField = TextFieldValue(" ", selection = TextRange(1), composition = null)
                         },
                         enabled = running,
                         shape = RoundedCornerShape(16.dp),

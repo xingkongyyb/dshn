@@ -4,6 +4,7 @@ import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,8 +32,8 @@ class TerminalPtySession(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private var proc: Process? = null
-    private var stdin: OutputStream? = null
     private var readJob: Job? = null
+    private var writer: OrderedPtyWriter? = null
 
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
@@ -58,7 +59,7 @@ class TerminalPtySession(
             )
         )
         proc = p
-        stdin = p.outputStream
+        writer = OrderedPtyWriter(p.outputStream, scope)
         _running.value = true
 
         // Drain stderr continuously
@@ -124,30 +125,65 @@ class TerminalPtySession(
     }
 
     private fun sendControl(line: String) {
-        val out = stdin ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                synchronized(out) {
-                    out.write((line + "\n").toByteArray(Charsets.UTF_8))
-                    out.flush()
-                }
-            }
-        }
+        writer?.send(line + "\n")
     }
 
     fun stop() {
         readJob?.cancel()
         readJob = null
-        stdin?.let { out ->
-            runCatching {
-                out.write("{\"type\":\"kill\"}\n".toByteArray(Charsets.UTF_8))
-                out.flush()
-                out.close()
-            }
+        // Route the kill frame through the same ordered writer so it lands after every
+        // already-queued write, then close the writer - it drains and closes the stream
+        // asynchronously on Dispatchers.IO, so this call never blocks the caller (main) thread.
+        writer?.let { w ->
+            w.send("{\"type\":\"kill\"}\n")
+            w.close()
         }
-        stdin = null
+        writer = null
         runCatching { proc?.destroyForcibly() }
         proc = null
         _running.value = false
+    }
+}
+
+/**
+ * Serializes writes to a child process's stdin [OutputStream] through a single long-lived
+ * consumer coroutine (backed by an unlimited [Channel]) so concurrent producers - fast typing,
+ * a pasted/batched string, several control frames queued in quick succession - can never have
+ * their writes interleaved out of order by the `Dispatchers.IO` thread pool picking up
+ * independently-launched coroutines in an unspecified order.
+ */
+internal class OrderedPtyWriter(
+    private val outputStream: OutputStream,
+    scope: CoroutineScope
+) {
+    private val channel = Channel<ByteArray>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (bytes in channel) {
+                    runCatching {
+                        synchronized(outputStream) {
+                            outputStream.write(bytes)
+                            outputStream.flush()
+                        }
+                    }
+                }
+            } finally {
+                runCatching { outputStream.close() }
+            }
+        }
+    }
+
+    fun send(bytes: ByteArray) {
+        channel.trySend(bytes)
+    }
+
+    fun send(text: String) = send(text.toByteArray(Charsets.UTF_8))
+
+    /** Stops accepting new writes; already-queued writes still drain (in order) and the
+     * underlying stream is closed once draining finishes - never blocks the caller. */
+    fun close() {
+        channel.close()
     }
 }
