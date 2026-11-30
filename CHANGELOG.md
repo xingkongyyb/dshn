@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0-preview.1 (2026-11-30, preview/dsh-0.2.3-alpha.3)
+
+### Fixed — DSH 0.2.3-alpha.3 preview device-test issues (`docs/device-tests/2026-11-29-dsh-0.2.3-preview-issues.md`)
+- **Bundled env auto-upgrade on overlay install (P0-1)**: envs installed before `bundledEnvVersion` existed (blank value) now count as outdated (`needsBundledEnvUpgrade`, which never auto-downgrades an env the user upgraded online). The staged `dshn-bridge.patch.yml` drops insert entries whose module is missing from the rootfs on disk, so an old or not-yet-upgraded env no longer logs `ERR_MODULE_NOT_FOUND`.
+- **Plugin import without a manual pnpm step (P0-2)**: the bundled env ships pnpm 10.34.9 (registry tarball as a 4th archive; bundle `0.3.4-u24.04.5-n24.22.3-dsh0.2.3-alpha.3-pnpm10.34.9-acp-glibc`). If pnpm is still missing, plugin installs prepare it automatically and retry once; the manual repair path pins the same pnpm version. Fixed duplicate imports on a fast double tap and leaked staging when the install call returned early on busy.
+- **Voice input fallback (P0-3, P1-6)**: speech-recognition engine preference (auto / DeepSeek cloud / system). Auto mode switches to the system recognizer after a cloud failure; cloud mode offers a one-tap fallback. Dropped uploads get a plain-language error: with an invalid key, the mainland CDN path answers long recordings with HTTP 550 or a reset instead of 401. The finish button now ends system dictation. `ttsVoice`, `autoReadAloud` and `asrMode` persist in `SettingsStore`.
+- **Composer layout (P1-5)**: two rows. Row 1 holds model/effort, other ACP options and context usage; row 2 holds image, voice input, approval policy, voice settings and send. Every entry stays visible at 360 dp; a fade hint marks chips that scroll.
+- **Third-party provider UI (P1-7)**: full-width manual model-ID field, capability summary on its own line, `FilterChip` presets showing the selection, single-row editor buttons.
+- **Terminal live key mode (P1-8)**: composition-aware `reduceRawKeyChange` stops duplicated characters on fast typing, paste and `adb input text`. Ordered single-writer channels for the PTY and the host root shell stop reordering, and `stop()` no longer blocks the main thread.
+
+### Added
+- `scripts/env/`: reproducible env-pack tooling (`prepare-dsh-stage.mjs`, `build-dsh-slim.mjs`, `fetch-npm-tool.mjs`, `verify-env-assets.mjs`, `lib/tar.mjs` + Node tests). The rebuild-from-registry verification is recorded in `vendor/env/PROVENANCE.md`.
+
+### Changed
+- `versionName` `0.4.0-preview.1`, `versionCode` 7.
+
 ## 0.4.0-perf (2026-11-27, feat/rust-perf-engine)
 
 ### Added — DSH Plugins Management, Interactive Context Inspector & Cleaner Model Picker
