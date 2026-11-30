@@ -102,6 +102,20 @@ object DshContainerConfigSync {
      * - Third-party providers only -> prefer the first enabled model with `supportsImage == true`
      *   so `dsh-acp` advertises `promptCapabilities.image = true`, else first enabled model.
      */
+    /**
+     * Model-level `compat` switches that DSH 0.2.3's llm-pi-ai accepts for `api: "openai-completions"`
+     * (the "offer" entries of its COMPLETIONS_COMPAT_GATE). A model-level switch outside this set makes
+     * DSH mark that model invalid (INVALID_CONFIG): ACP then advertises imagePrompt=false and session/new
+     * on that route fails with "Internal error". `supportsStrictTools`, for example, is Anthropic-only.
+     */
+    internal val OPENAI_COMPLETIONS_COMPAT_FIELDS: Set<String> = setOf(
+        "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
+        "supportsFinishReason", "maxTokensField", "requiresToolResultName", "requiresAssistantAfterToolResult",
+        "requiresThinkingAsText", "requiresReasoningContentOnAssistantMessages", "thinkingFormat",
+        "chatTemplateKwargs", "chatTemplateArgs", "supportsThinkingTokenBudget", "thinkingTokenBudgetField",
+        "vllmPriority", "supportsStrictMode", "cacheControlFormat", "supportsLongCacheRetention"
+    )
+
     internal fun resolveAcpDefaultRoute(
         activeThirdParty: List<ThirdPartyProviderConfig>,
         hasOfficialApiKey: Boolean,
@@ -188,7 +202,6 @@ object DshContainerConfigSync {
                         append("              supportsFinishReason: true\n")
                         append("              maxTokensField: ").append(yamlQuote(maxTokField)).append('\n')
                         append("              supportsStrictMode: ").append(m.compatSupportsStrictMode).append('\n')
-                        append("              supportsStrictTools: ").append(m.compatSupportsStrictMode).append('\n')
                     }
                 }
             }
@@ -259,7 +272,6 @@ object DshContainerConfigSync {
                                     put("supportsFinishReason", true)
                                     put("maxTokensField", maxTokField)
                                     put("supportsStrictMode", m.compatSupportsStrictMode)
-                                    put("supportsStrictTools", m.compatSupportsStrictMode)
                                 })
                             })
                         }

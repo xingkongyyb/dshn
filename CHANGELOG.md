@@ -9,6 +9,12 @@
 - **Start screen**: a time-of-day greeting (早上好 / 上午好 / 中午好 / 下午好 / 晚上好 / 夜深了, each with a few rotating lines), falling back to time-independent lines when the clock is unreadable or unset. Four equal-width suggestion pills; the path is shown in monospace; the content is centered on tablets.
 - `versionName` `0.4.0-preview.2`, `versionCode` 8.
 
+### Fixed — Third-party models and session errors
+- **Chats on a third-party model failed with "Internal error"**: every third-party model was written with the model-level compat switch `supportsStrictTools`, which DSH 0.2.3's `openai-completions` protocol does not take (it is Anthropic-only). DSH therefore marked each third-party model invalid: ACP advertised imagePrompt=false, and session/new or a model switch on that route failed. Both the startup providers patch and the live sync now emit only the compat switches that protocol offers (`OPENAI_COMPLETIONS_COMPAT_FIELDS`), backed by a regression test.
+- **ACP errors show their real cause**: the ACP SDK puts the reason in `error.data.details`; DSHN now appends it, so banners read "Internal error: <cause>" instead of "Internal error" alone.
+- **Top bar**: when the runtime is up but no chat session attached, it shows a red dot with 对话未连接，点按重试 (tapping retries) instead of 正在启动… forever.
+- **Logs and copy**: the runtime log prints the negotiated ACP protocol and the installed DSH version. The `0.0.1` in `agentInfo` is a label hard-coded in DSH's dsh-acp, not a version. The model settings hint now points to the top-bar model name.
+
 ## 0.4.0-preview.1 (2026-11-30, preview/dsh-0.2.3-alpha.3)
 
 ### Fixed — DSH 0.2.3-alpha.3 preview device-test issues (`docs/device-tests/2026-11-29-dsh-0.2.3-preview-issues.md`)
