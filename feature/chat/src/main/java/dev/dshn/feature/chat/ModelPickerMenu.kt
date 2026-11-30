@@ -303,11 +303,16 @@ internal fun ModelStatusPill(
     configOptions: List<AcpConfigOption>,
     onSetOption: SetConfigOption,
     onOpenModelSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** True while a chat session is being created/resumed. */
+    sessionBusy: Boolean = false,
+    /** Retries creating/attaching the chat after the runtime came up but the session failed. */
+    onRetryAttach: (() -> Unit)? = null
 ) {
     val groups = groupComposerConfigOptions(configOptions)
     val model = groups.model
     val starting = runtimeState == RuntimeLifecycleState.STARTING || runtimeState == RuntimeLifecycleState.STOPPING
+    val runtimeUp = runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED
 
     when {
         !hasModelCredential -> ModelPillTrigger(
@@ -319,7 +324,18 @@ internal fun ModelStatusPill(
             onClick = onOpenModelSettings,
             modifier = modifier
         )
-        model == null && (starting || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED) -> ModelPillTrigger(
+        // Runtime is up but no chat session is attached and nothing is in flight: the session
+        // create/resume failed (see the error banner). Say so instead of "starting" forever.
+        model == null && runtimeUp && !sessionBusy && !fastChatReady -> ModelPillTrigger(
+            tone = PillTone.ERROR,
+            label = tr("对话未连接，点按重试", "Chat not connected, tap to retry"),
+            expanded = false,
+            pulsing = false,
+            chevron = false,
+            onClick = onRetryAttach,
+            modifier = modifier
+        )
+        model == null && (starting || runtimeUp) -> ModelPillTrigger(
             tone = PillTone.WARNING,
             label = tr("正在启动…", "Starting…"),
             expanded = false,

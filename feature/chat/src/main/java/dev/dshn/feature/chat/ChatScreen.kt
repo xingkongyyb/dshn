@@ -321,7 +321,9 @@ fun ChatScreen(
                             fastChatReady = fastChatReady,
                             configOptions = configOptions,
                             onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
-                            onOpenModelSettings = onOpenModelSettings
+                            onOpenModelSettings = onOpenModelSettings,
+                            sessionBusy = sessionBusy,
+                            onRetryAttach = { vm.startRuntimeAndAttach() }
                         )
                     },
                     actions = {

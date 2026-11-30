@@ -385,9 +385,8 @@ class AcpClient(
         val resp = withTimeout(timeoutMs) { deferred.await() }
         resp["error"]?.let { errEl ->
             val errObj = errEl.jsonObject
-            val msg = errObj["message"]?.jsonPrimitive?.contentOrNull ?: "ACP error"
             val code = errObj["code"]?.jsonPrimitive?.intOrNull
-            throw AcpException(msg, code)
+            throw AcpException(describeRpcError(errObj), code)
         }
         return resp["result"]?.jsonObject ?: buildJsonObject {}
     }
@@ -513,6 +512,31 @@ class AcpClient(
 
     companion object {
         const val BAD_LINE_DEGRADED_THRESHOLD = 3
+
+        /**
+         * JSON-RPC error -> one readable line. The ACP SDK reports most agent failures as
+         * `{"code":-32603,"message":"Internal error","data":{"details":"<real cause>"}}`, so the
+         * generic message alone ("Internal error") hides why a session/new or prompt failed; append
+         * the detail (data.details, data.message, a string data, or compact JSON) when present.
+         */
+        fun describeRpcError(errObj: JsonObject, maxDetailChars: Int = 600): String {
+            val msg = errObj["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "ACP error"
+            val data = errObj["data"] ?: return msg
+            val detail = runCatching {
+                when (data) {
+                    is JsonPrimitive -> data.contentOrNull
+                    is JsonObject -> listOf("details", "message", "error", "reason")
+                        .firstNotNullOfOrNull { key ->
+                            (data[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        }
+                        ?: data.takeIf { it.isNotEmpty() }?.toString()
+                    else -> data.toString()
+                }
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return msg
+            if (msg.contains(detail)) return msg
+            val clipped = if (detail.length > maxDetailChars) detail.take(maxDetailChars) + "…" else detail
+            return "$msg: $clipped"
+        }
 
         fun parseAgentCapabilities(initResult: JsonObject): AcpAgentCapabilities {
             val info = runCatching { initResult["agentInfo"]?.jsonObject }.getOrNull()
