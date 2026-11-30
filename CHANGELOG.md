@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0-preview.2 (2026-11-30, preview/dsh-0.2.3-alpha.3)
+
+### Changed — Chat screen redesign
+- **Top bar**: the model selector moved to the left of the top bar as one line: a status dot plus "model · effort", opening the existing two-level model/effort menu. The dot is green when ready, amber while starting (showing "正在启动…" instead of the model), red on errors and gray when stopped. The chat title and the "就绪" text are gone.
+- **Composer**: one toolbar row: + (attach), approval policy, context ring (percentage only on wide screens), speaker icon (voice settings; blue when auto read-aloud is on), mic, send. On tablets the composer is centered with a max width.
+- **Attach sheet**: + opens 相册 / 相机 / 文件. Album photos and camera shots become vision images. Files are copied into the chat's working directory under `uploads/`, and their container paths are added to the message. Camera capture uses a FileProvider and needs no CAMERA permission.
+- **Start screen**: a time-of-day greeting (早上好 / 上午好 / 中午好 / 下午好 / 晚上好 / 夜深了, each with a few rotating lines), falling back to time-independent lines when the clock is unreadable or unset. Four equal-width suggestion pills; the path is shown in monospace; the content is centered on tablets.
+- `versionName` `0.4.0-preview.2`, `versionCode` 8.
+
 ## 0.4.0-preview.1 (2026-11-30, preview/dsh-0.2.3-alpha.3)
 
 ### Fixed — DSH 0.2.3-alpha.3 preview device-test issues (`docs/device-tests/2026-11-29-dsh-0.2.3-preview-issues.md`)
