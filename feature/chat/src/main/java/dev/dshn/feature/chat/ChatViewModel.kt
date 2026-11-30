@@ -13,6 +13,7 @@ import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.AsrEngine
+import dev.dshn.app.runtime.ContainerUploads
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
@@ -25,17 +26,20 @@ import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
+import dev.dshn.app.runtime.UiPendingUpload
 import dev.dshn.app.runtime.VoiceManager
 import dev.dshn.app.runtime.VoiceUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 class ChatViewModel(
     settingsStore: SettingsStore,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
-    environmentCoordinator: EnvironmentCoordinator,
+    private val environmentCoordinator: EnvironmentCoordinator,
     private val voiceManager: VoiceManager,
     private val clipboardHelper: ClipboardHelper,
     private val statusBannerBus: StatusBannerBus
@@ -117,12 +121,86 @@ class ChatViewModel(
         }
     }
 
+    /** Short localized notice in the app-wide status banner (e.g. no camera app installed). */
+    fun showNotice(zh: String, en: String) = statusBannerBus.showLocalized(zh, en)
+
     fun removePendingImage(imageId: String) {
         _pendingImages.value = _pendingImages.value.filterNot { it.id == imageId }
     }
 
     fun clearPendingImages() {
         _pendingImages.value = emptyList()
+    }
+
+    private val _pendingFiles = MutableStateFlow<List<UiPendingUpload>>(emptyList())
+    val pendingFiles: StateFlow<List<UiPendingUpload>> = _pendingFiles.asStateFlow()
+
+    private val _attachingFile = MutableStateFlow(false)
+    val attachingFile: StateFlow<Boolean> = _attachingFile.asStateFlow()
+
+    private fun workspaceBindHostDir(): File? =
+        settings.value.extraWorkspaceBindHostPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+
+    /** Copies [uris] into the active session's `uploads` dir inside the container; see [ContainerUploads]. */
+    fun attachFilesFromUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (!environmentCoordinator.isRootfsReady()) {
+            statusBannerBus.showLocalized(
+                "运行环境尚未就绪，暂时无法上传文件",
+                "The runtime isn't ready yet; files can't be uploaded"
+            )
+            return
+        }
+        viewModelScope.launch {
+            _attachingFile.value = true
+            try {
+                val cwd = activeCwd.value.ifBlank { "/root" }
+                val containerDir = "${cwd.trimEnd('/')}/uploads"
+                val rootfsDir = environmentCoordinator.rootfsDir
+                val workspaceBind = workspaceBindHostDir()
+                val cur = _pendingFiles.value.toMutableList()
+                for (uri in uris) {
+                    val existingNames = cur.map { it.displayName }.toSet()
+                    ContainerUploads.copyToContainer(
+                        context = context,
+                        uri = uri,
+                        containerDir = containerDir,
+                        rootfsDir = rootfsDir,
+                        workspaceBindHostDir = workspaceBind,
+                        existingNames = existingNames
+                    ).fold(
+                        onSuccess = { cur.add(it) },
+                        onFailure = { err ->
+                            statusBannerBus.showLocalized(
+                                "文件上传失败：${err.message}",
+                                "Upload failed: ${err.message}"
+                            )
+                        }
+                    )
+                }
+                _pendingFiles.value = cur
+            } finally {
+                _attachingFile.value = false
+            }
+        }
+    }
+
+    fun removePendingFile(fileId: String) {
+        val removed = _pendingFiles.value.firstOrNull { it.id == fileId }
+        _pendingFiles.value = _pendingFiles.value.filterNot { it.id == fileId }
+        if (removed != null) {
+            val rootfsDir = environmentCoordinator.rootfsDir
+            val workspaceBind = workspaceBindHostDir()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    ContainerUploads.containerPathToHost(removed.containerPath, rootfsDir, workspaceBind).delete()
+                }
+            }
+        }
+    }
+
+    fun clearPendingFiles() {
+        _pendingFiles.value = emptyList()
     }
 
     fun startVoiceRecording() {
@@ -172,10 +250,21 @@ class ChatViewModel(
 
     fun deleteSession(sessionId: String) = runtimeSessionCoordinator.deleteSession(sessionId)
 
-    fun sendPromptOrCommand(input: String, images: List<UiImageAttachment> = _pendingImages.value): Boolean {
-        val ok = runtimeSessionCoordinator.sendPromptOrCommand(input, images = images)
-        if (ok && images.isNotEmpty()) {
-            _pendingImages.value = emptyList()
+    fun sendPromptOrCommand(
+        input: String,
+        images: List<UiImageAttachment> = _pendingImages.value,
+        files: List<UiPendingUpload> = _pendingFiles.value
+    ): Boolean {
+        val block = ContainerUploads.promptBlock(files)
+        val finalInput = when {
+            block.isBlank() -> input
+            input.isBlank() -> block
+            else -> "$input\n\n$block"
+        }
+        val ok = runtimeSessionCoordinator.sendPromptOrCommand(finalInput, images = images)
+        if (ok) {
+            if (images.isNotEmpty()) _pendingImages.value = emptyList()
+            if (files.isNotEmpty()) _pendingFiles.value = emptyList()
         }
         return ok
     }

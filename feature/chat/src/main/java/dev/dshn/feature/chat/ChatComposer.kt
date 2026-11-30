@@ -20,16 +20,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
@@ -56,11 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,11 +75,13 @@ import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AsrMode
 import dev.dshn.app.runtime.AsrEngine
+import dev.dshn.app.runtime.ContainerUploads
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiImageAttachment
+import dev.dshn.app.runtime.UiPendingUpload
 import dev.dshn.app.runtime.VoiceUiState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
@@ -158,9 +165,12 @@ internal fun Composer(
     onValueChange: (String) -> Unit,
     pendingImages: List<UiImageAttachment>,
     attachingImage: Boolean,
+    pendingFiles: List<UiPendingUpload> = emptyList(),
+    attachingFile: Boolean = false,
     voiceState: VoiceUiState,
-    onPickImages: () -> Unit,
+    onOpenAttachSheet: () -> Unit = {},
     onRemoveImage: (String) -> Unit,
+    onRemoveFile: (String) -> Unit = {},
     onStartVoiceRecording: () -> Unit,
     onStopVoiceAndTranscribe: () -> Unit,
     onFinishSystemDictation: () -> Unit,
@@ -197,9 +207,16 @@ internal fun Composer(
 ) {
     val semantic = LocalDshnColors.current
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // Below ~400dp (or with large fonts) the toolbar has no room for the percentage text next to
+    // the approval chip, so the context indicator shrinks to its ring; the popup shows the number.
+    val showContextPercent = configuration.screenWidthDp >= 400 && configuration.fontScale <= 1.15f
     Surface(
         modifier = Modifier
             .onSizeChanged { with(density) { onHeight(it.height.toDp() + 16.dp) } }
+            .fillMaxWidth()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = RoundedCornerShape(26.dp),
@@ -208,8 +225,8 @@ internal fun Composer(
         shadowElevation = if (semantic.isDark) 0.dp else 3.dp
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
-            // Pending Vision image attachments strip
-            if (pendingImages.isNotEmpty() || attachingImage) {
+            // Pending Vision image attachments + container file uploads strip
+            if (pendingImages.isNotEmpty() || attachingImage || pendingFiles.isNotEmpty() || attachingFile) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -230,6 +247,20 @@ internal fun Composer(
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    for (file in pendingFiles) {
+                        PendingFileChip(file = file, onRemove = { onRemoveFile(file.id) })
+                    }
+                    if (attachingFile) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.subtleBg,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            }
                         }
                     }
                 }
@@ -361,7 +392,7 @@ internal fun Composer(
                         if (value.isEmpty()) {
                             Text(
                                 if (readOnly) tr("只读对话，不能发送", "Read-only chat")
-                                else if (pendingImages.isNotEmpty()) tr("补充图片说明，或直接发送识图", "Add a caption or send images directly")
+                                else if (pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) tr("补充说明，或直接发送附件", "Add a caption, or send the attachments directly")
                                 else tr("给 DSH 发消息，输入 / 使用命令", "Message DSH, or type / for commands"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.outline,
@@ -373,86 +404,30 @@ internal fun Composer(
                     }
                 }
             )
-            // Row A: full-width config chips for the model/effort, any other ACP options and the
-            // context usage ring. Kept in its own row -- rather than sharing one row with the fixed-size
-            // image/voice/send controls below -- so the model chip gets the composer's full content
-            // width instead of whatever is left over (which used to hard-clip it on 360dp phones).
-            if (!readOnly) {
-                ComposerChipScroller(
-                    modifier = Modifier.fillMaxWidth(),
-                    rowTag = "composer_chip_row",
-                    hintTag = "composer_chip_scroll_hint"
-                ) {
-                    key(configKey) {
-                        val groups = groupComposerConfigOptions(configOptions)
-                        groups.model?.let { ModelEffortMenuChip(it, groups.effort, onSetOption) }
-                        for (opt in groups.others) {
-                            key(opt.id) { OptionMenuChip(opt, onSetOption) }
-                        }
-                    }
-                    if (usageSize > 0L || sessionAttached) {
-                        ContextUsageMenuChip(
-                            used = usageUsed,
-                            size = usageSize,
-                            snapshot = contextInspect,
-                            loading = contextInspectLoading,
-                            error = contextInspectError,
-                            onInspect = onInspectContext,
-                            onCopy = onCopy
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-
-            // Row B: image attach + voice input on the left, send/stop on the right, and the approval
-            // policy + voice settings chips in the gap between them, so those two entries stay visible
-            // on 360dp phones (they only scroll, with a fade hint, when large fonts make them too wide).
+            // One toolbar row: [+ attach] [scrollable approval/other-option/context chips]
+            // [speaker] [mic] [send]. Model/effort moved to the top bar's ModelStatusPill; the old
+            // per-row model chip and image-only attach button are gone (see the DSHN redesign SPEC).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("composer_action_row"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!readOnly) {
-                        IconButton(
-                            onClick = onPickImages,
-                            enabled = enabled && !streaming && !attachingImage,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("chat_attach_image_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.AddPhotoAlternate,
-                                contentDescription = tr("添加图片（识图）", "Attach image (vision)"),
-                                tint = if (pendingImages.isNotEmpty()) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                when {
-                                    !voiceState.recording -> onStartVoiceRecording()
-                                    // System dictation has its own recognizer; the cloud stop path is a no-op for it.
-                                    voiceState.activeEngine == AsrEngine.SYSTEM -> onFinishSystemDictation()
-                                    else -> onStopVoiceAndTranscribe()
-                                }
-                            },
-                            enabled = enabled && !voiceState.transcribing,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("chat_voice_input_button")
-                        ) {
-                            Icon(
-                                if (voiceState.recording) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
-                                contentDescription = tr("语音输入", "Voice input"),
-                                tint = if (voiceState.recording) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
+                if (!readOnly) {
+                    IconButton(
+                        onClick = onOpenAttachSheet,
+                        enabled = enabled && !streaming && !attachingImage && !attachingFile,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_attach_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = tr("添加附件", "Add attachment"),
+                            tint = if (pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
                 if (!readOnly) {
@@ -472,18 +447,75 @@ internal fun Composer(
                             onRevokeTool = onRevokeToolApproval,
                             onClearSessionApprovals = onClearSessionApprovals
                         )
-                        VoiceSettingsMenuChip(
-                            voiceState = voiceState,
-                            currentAsrEngine = currentAsrEngine,
-                            onSetTtsVoice = onSetTtsVoice,
-                            onSetAutoReadAloud = onSetAutoReadAloud,
-                            onSetAsrMode = onSetAsrMode,
-                            onStartSystemDictation = onStartSystemDictation,
-                            onStopSpeaking = onStopSpeaking
-                        )
+                        key(configKey) {
+                            val groups = groupComposerConfigOptions(configOptions)
+                            for (opt in groups.others) {
+                                key(opt.id) { OptionMenuChip(opt, onSetOption) }
+                            }
+                        }
+                        if (usageSize > 0L || sessionAttached) {
+                            ContextUsageMenuChip(
+                                used = usageUsed,
+                                size = usageSize,
+                                snapshot = contextInspect,
+                                loading = contextInspectLoading,
+                                error = contextInspectError,
+                                onInspect = onInspectContext,
+                                onCopy = onCopy,
+                                showPercent = showContextPercent
+                            )
+                        }
                     }
                 } else {
                     Spacer(Modifier.weight(1f))
+                }
+                if (!readOnly) {
+                    VoiceSettingsIconButton(
+                        voiceState = voiceState,
+                        currentAsrEngine = currentAsrEngine,
+                        onSetTtsVoice = onSetTtsVoice,
+                        onSetAutoReadAloud = onSetAutoReadAloud,
+                        onSetAsrMode = onSetAsrMode,
+                        onStartSystemDictation = onStartSystemDictation,
+                        onStopSpeaking = onStopSpeaking
+                    )
+                    val recording = voiceState.recording
+                    Surface(
+                        onClick = {
+                            when {
+                                !recording -> onStartVoiceRecording()
+                                // System dictation has its own recognizer; the cloud stop path is a no-op for it.
+                                voiceState.activeEngine == AsrEngine.SYSTEM -> onFinishSystemDictation()
+                                else -> onStopVoiceAndTranscribe()
+                            }
+                        },
+                        enabled = enabled && !voiceState.transcribing,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_voice_input_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (recording) {
+                                // Same visual size as the other toolbar icons, not a bigger blob.
+                                Box(
+                                    Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
+                                )
+                            }
+                            Icon(
+                                if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (recording) tr("停止录音", "Stop recording") else tr("语音输入", "Voice input"),
+                                tint = if (recording) MaterialTheme.colorScheme.onError
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(if (recording) 16.dp else 20.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
                 val sendEnabled = streaming || canSend
                 Surface(
@@ -492,12 +524,12 @@ internal fun Composer(
                     shape = CircleShape,
                     color = if (sendEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag(if (streaming) "chat_stop_button" else "chat_send_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            if (streaming) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
+                            if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                             contentDescription = if (streaming) tr("停止", "Stop") else tr("发送", "Send"),
                             tint = if (sendEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
                             modifier = Modifier.size(19.dp)
@@ -529,12 +561,14 @@ private fun ComposerChipScroller(
                 .fillMaxWidth()
                 .horizontalScroll(scroll)
                 .testTag(rowTag),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             content()
-            // Trailing room so the fade never covers the last chip once it is scrolled into view.
-            Spacer(Modifier.width(if (showHint) 14.dp else 0.dp))
+            // Trailing room so the fade never covers the last chip once it is scrolled into view, and
+            // so the last glyph of a tight-fitting chip (e.g. the context-usage percentage) always has
+            // a few dp of slack before the clip boundary instead of sitting flush against it.
+            Spacer(Modifier.width(if (showHint) 14.dp else 4.dp))
         }
         if (showHint) {
             Box(
@@ -593,8 +627,63 @@ private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
     }
 }
 
+/** A pending container-upload chip: file icon, ellipsized name, formatted size, remove button. */
 @Composable
-private fun VoiceSettingsMenuChip(
+private fun PendingFileChip(file: UiPendingUpload, onRemove: () -> Unit) {
+    val semantic = LocalDshnColors.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = semantic.subtleBg,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier.height(44.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Description,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Column(modifier = Modifier.widthIn(max = 120.dp)) {
+                Text(
+                    file.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    ContainerUploads.formatSize(file.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                onClick = onRemove,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(18.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr("移除文件", "Remove file"), modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Speaker icon button for voice settings (auto-read + TTS voice + ASR engine). Deliberately a lone
+ * icon -- not a capsule merged with the mic -- per the redesign feedback that speaker and mic must
+ * stay two separate icons placed next to each other.
+ */
+@Composable
+private fun VoiceSettingsIconButton(
     voiceState: VoiceUiState,
     currentAsrEngine: AsrEngine,
     onSetTtsVoice: (String) -> Unit,
@@ -603,44 +692,29 @@ private fun VoiceSettingsMenuChip(
     onStartSystemDictation: () -> Unit,
     onStopSpeaking: () -> Unit
 ) {
-    val semantic = LocalDshnColors.current
     var expanded by remember { mutableStateOf(false) }
     val activeSpeaking = voiceState.speakingMessageId != null
+    val active = activeSpeaking || voiceState.autoReadAloud
     val label = when {
-        activeSpeaking -> tr("正在朗读", "Speaking")
-        voiceState.autoReadAloud -> tr("自动朗读", "Auto read")
-        voiceState.asrMode == AsrMode.SYSTEM -> tr("系统语音识别", "System ASR")
-        currentAsrEngine == AsrEngine.SYSTEM -> tr("语音·系统", "Voice · System")
-        voiceState.ttsVoice == VoiceUiState.VOICE_TIDE -> tr("语音 · Tide", "Voice · Tide")
-        voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM -> tr("系统语音", "System TTS")
-        else -> tr("语音", "Voice")
+        activeSpeaking -> tr("正在朗读，点按停止", "Speaking, tap to stop")
+        voiceState.autoReadAloud -> tr("自动朗读已开启，点按设置", "Auto read is on, tap for settings")
+        else -> tr("语音设置", "Voice settings")
     }
     Box {
         Surface(
             onClick = { if (activeSpeaking) onStopSpeaking() else expanded = true },
-            shape = RoundedCornerShape(14.dp),
-            color = if (activeSpeaking || voiceState.autoReadAloud) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-            else semantic.subtleBg,
-            border = BorderStroke(1.dp, semantic.cardBorder),
-            modifier = Modifier.testTag("chat_voice_menu_chip")
+            shape = CircleShape,
+            color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
+            modifier = Modifier
+                .size(40.dp)
+                .testTag("chat_voice_menu_chip")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     if (activeSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = if (activeSpeaking || voiceState.autoReadAloud) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    contentDescription = label,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

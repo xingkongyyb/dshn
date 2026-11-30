@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,17 +83,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiToolCall
-import dev.dshn.core.ui.BrandMark
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.MarkdownText
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.TypingDots
@@ -101,9 +104,16 @@ import dev.dshn.core.ui.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 private data class Suggestion(val icon: ImageVector, val title: String, val subtitle: String, val prompt: String)
 
+/**
+ * Start screen, restyled after mobile AI assistants like Gemini/ChatGPT (P5 of the DSHN redesign):
+ * generous whitespace, a large left-aligned two-line greeting sitting in the upper-middle of the
+ * screen, one muted cwd line, and the 4 suggestions as pill chips below -- no big logo tile, no 2x2
+ * card grid. Scrollable so small phones and landscape still show everything without clipping.
+ */
 @Composable
 internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> Unit) {
     val suggestions = listOf(
@@ -144,81 +154,105 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
             )
         )
     )
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        BrandMark(size = 60.dp)
-        Spacer(Modifier.height(16.dp))
-        Text(
-            tr("今天想让我做点什么？", "What can I do for you today?"),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            tr("命令会在手机本地的 Ubuntu 容器里执行", "Commands run in the Ubuntu container on this phone"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
-            Spacer(Modifier.width(4.dp))
-            Text(cwd, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.outline)
+    val isZh = LocalIsZh.current
+    // Read the clock and roll the line once per visit, so the greeting doesn't flicker on recomposition.
+    val hour = remember { currentHourOrNull() }
+    val seed = remember { Random.nextInt(0, 1_000_000) }
+    val greeting = remember(isZh) { pickGreeting(hour, seed, isZh) }
+    val pathStyle = SpanStyle(fontFamily = FontFamily.Monospace)
+    val cwdLine = remember(cwd, isZh) {
+        buildAnnotatedString {
+            withStyle(pathStyle) { append(cwd) }
+            append(if (isZh) " · 手机本地 Ubuntu 容器" else " · Ubuntu container on this phone")
         }
-        Spacer(Modifier.height(24.dp))
-        for (rowItems in suggestions.chunked(2)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                for (s in rowItems) {
-                    SuggestionCard(
-                        s = s,
-                        enabled = enabled,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    ) { onPick(s.prompt) }
-                }
+    }
+    // Centered column with a readable max width: phones use the full width, tablets keep the
+    // greeting and suggestions together instead of hugging the left edge.
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                greeting.headline,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                greeting.line,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    cwdLine,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(28.dp))
+            // 2 x 2 grid of equal-width pills so the four suggestions line up in columns.
+            for (rowItems in suggestions.chunked(2)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (s in rowItems) {
+                        SuggestionPill(s = s, enabled = enabled, modifier = Modifier.weight(1f)) { onPick(s.prompt) }
+                    }
+                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            // Bottom breathing room lifts the centered block slightly above the middle.
+            Spacer(Modifier.height(40.dp))
         }
     }
 }
 
 @Composable
-private fun SuggestionCard(s: Suggestion, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun SuggestionPill(s: Suggestion, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
-        modifier = modifier
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Icon(
                 s.icon,
                 contentDescription = null,
                 tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                s.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                minLines = 2,
-                maxLines = 2,
+                s.title,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }

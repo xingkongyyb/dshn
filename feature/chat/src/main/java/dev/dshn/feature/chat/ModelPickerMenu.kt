@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -53,8 +54,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.acp.AcpConfigChoice
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
+import dev.dshn.core.ui.PillTone
+import dev.dshn.core.ui.StatusDot
+import dev.dshn.core.ui.toneAccent
 import dev.dshn.core.ui.tr
 
 /**
@@ -154,17 +159,23 @@ private fun currentEffortName(opt: AcpConfigOption): String {
 }
 
 /**
- * One chip for model + reasoning effort. Tapping opens a compact menu: side by side on wide screens
- * (models | efforts), or two levels on phones (models → efforts of the chosen model).
+ * Model + reasoning-effort picker, decoupled from its trigger visual so the same menu behaviour
+ * (side-by-side panes on wide screens, two-level list → efforts on phones, [requestSeq] staleness
+ * guard, `model_menu_item_*` / `effort_menu_item_*` / `model_menu_back` testTags) can be anchored to
+ * different triggers -- the composer's old inline chip, or the top bar's [ModelStatusPill].
  *
  * DSH only advertises the efforts of the *current* model, and switching model resets the effort to that
  * model's default, so picking another model switches immediately and then shows its efforts.
+ *
+ * [trigger] renders the anchor: receives whether the menu is expanded, the "<model> · <effort>" label
+ * (or just the model name when there is no effort option), and the click handler that opens the menu.
  */
 @Composable
-internal fun ModelEffortMenuChip(
+internal fun ModelEffortMenu(
     modelOpt: AcpConfigOption,
     effortOpt: AcpConfigOption?,
-    onSetOption: SetConfigOption
+    onSetOption: SetConfigOption,
+    trigger: @Composable (expanded: Boolean, label: String, onClick: () -> Unit) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showEfforts by remember { mutableStateOf(false) }
@@ -214,18 +225,12 @@ internal fun ModelEffortMenuChip(
     }
 
     Box {
-        MenuChip(
-            icon = Icons.Rounded.Memory,
-            label = label,
-            expanded = expanded,
-            tag = "model_menu_chip",
-            onClick = {
-                showEfforts = false
-                pendingModel = null
-                requestSeq++
-                expanded = true
-            }
-        )
+        trigger(expanded, label) {
+            showEfforts = false
+            pendingModel = null
+            requestSeq++
+            expanded = true
+        }
         MenuPopup(expanded = expanded, onDismiss = ::close) {
             when {
                 twoPane -> Row(Modifier.height(IntrinsicSize.Min)) {
@@ -262,6 +267,143 @@ internal fun ModelEffortMenuChip(
                     onTap = onModelTap
                 )
             }
+        }
+    }
+}
+
+/** [ModelEffortMenu] anchored to the composer's old inline pill-shaped chip trigger. */
+@Composable
+internal fun ModelEffortMenuChip(
+    modelOpt: AcpConfigOption,
+    effortOpt: AcpConfigOption?,
+    onSetOption: SetConfigOption
+) {
+    ModelEffortMenu(modelOpt, effortOpt, onSetOption) { expanded, label, onClick ->
+        MenuChip(
+            icon = Icons.Rounded.Memory,
+            label = label,
+            expanded = expanded,
+            tag = "model_menu_chip",
+            onClick = onClick
+        )
+    }
+}
+
+/**
+ * Top-bar pill: one line with a status dot, the current model (and effort) or a state label, and a
+ * chevron when tapping opens the model/effort menu. See the SPEC in the redesign task for the exact
+ * dot/label rules per runtime state.
+ */
+@Composable
+internal fun ModelStatusPill(
+    runtimeState: RuntimeLifecycleState,
+    streaming: Boolean,
+    hasModelCredential: Boolean,
+    fastChatReady: Boolean,
+    configOptions: List<AcpConfigOption>,
+    onSetOption: SetConfigOption,
+    onOpenModelSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val groups = groupComposerConfigOptions(configOptions)
+    val model = groups.model
+    val starting = runtimeState == RuntimeLifecycleState.STARTING || runtimeState == RuntimeLifecycleState.STOPPING
+
+    when {
+        !hasModelCredential -> ModelPillTrigger(
+            tone = PillTone.WARNING,
+            label = tr("未配置模型", "Model not set"),
+            expanded = false,
+            pulsing = false,
+            chevron = false,
+            onClick = onOpenModelSettings,
+            modifier = modifier
+        )
+        model == null && (starting || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED) -> ModelPillTrigger(
+            tone = PillTone.WARNING,
+            label = tr("正在启动…", "Starting…"),
+            expanded = false,
+            pulsing = true,
+            chevron = false,
+            onClick = null,
+            modifier = modifier
+        )
+        model == null -> ModelPillTrigger(
+            tone = if (runtimeState == RuntimeLifecycleState.ERROR) PillTone.ERROR else PillTone.NEUTRAL,
+            label = if (runtimeState == RuntimeLifecycleState.ERROR) tr("启动失败", "Failed to start") else tr("未启动", "Not started"),
+            expanded = false,
+            pulsing = false,
+            chevron = false,
+            onClick = null,
+            modifier = modifier
+        )
+        else -> {
+            val tone = when {
+                fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY -> PillTone.SUCCESS
+                runtimeState == RuntimeLifecycleState.DEGRADED -> PillTone.WARNING
+                runtimeState == RuntimeLifecycleState.ERROR -> PillTone.ERROR
+                else -> PillTone.NEUTRAL
+            }
+            ModelEffortMenu(model, groups.effort, onSetOption) { expanded, label, onClick ->
+                ModelPillTrigger(
+                    tone = tone,
+                    label = label,
+                    expanded = expanded,
+                    pulsing = streaming && tone == PillTone.SUCCESS,
+                    chevron = true,
+                    onClick = onClick,
+                    modifier = modifier
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelPillTrigger(
+    tone: PillTone,
+    label: String,
+    expanded: Boolean,
+    pulsing: Boolean,
+    chevron: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val dotColor = toneAccent(tone)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .testTag("model_menu_chip")
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(dotColor.copy(alpha = 0.18f))
+            )
+            StatusDot(tone, size = 8.dp, pulsing = pulsing)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (chevron && onClick != null) {
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
