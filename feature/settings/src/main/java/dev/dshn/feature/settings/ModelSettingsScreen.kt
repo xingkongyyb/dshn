@@ -385,8 +385,8 @@ fun ModelSettingsScreen(
             item {
                 InfoBanner(
                     text = tr(
-                        "模型和思考强度可以在对话输入框下方的按钮里随时切换（含 DeepSeek 官方账号、官方 API Key 及第三方 OpenAI 模型），每个对话单独生效。",
-                        "Switch models (DeepSeek official account, official API key, or third-party OpenAI models) and reasoning effort from the chips below the chat input."
+                        "模型和思考强度可以点对话页顶部的模型名随时切换（含 DeepSeek 官方账号、官方 API Key 及第三方 OpenAI 模型），每个对话单独生效。",
+                        "Switch models (DeepSeek official account, official API key, or third-party OpenAI models) and reasoning effort by tapping the model name at the top of the chat."
                     ),
                     tone = PillTone.NEUTRAL
                 )

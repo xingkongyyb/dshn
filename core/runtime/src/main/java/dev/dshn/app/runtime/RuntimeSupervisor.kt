@@ -288,7 +288,11 @@ class RuntimeSupervisor(
             updateState(RuntimeLifecycleState.STARTING, "Waiting for ACP initialize handshake...")
             val init = client.initialize(timeoutMs = 60_000)
             val caps = client.agentCapabilities
-            appendLog("[acp] initialize ok: ${init["agentInfo"] ?: init} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
+            // agentInfo.version is a label hard-coded in DSH's dsh-acp ("0.0.1" in 0.2.3-alpha.3), not the DSH
+            // or protocol version; log the negotiated protocol and the installed DSH instead so it isn't misread.
+            val agentName = runCatching { init["agentInfo"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
+            val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
+            appendLog("[acp] initialize ok: agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
         } catch (t: Throwable) {
             appendLog("[acp] initialize failed: ${t.message}")
             doStopLocked("ACP initialize failed: ${t.message}")
