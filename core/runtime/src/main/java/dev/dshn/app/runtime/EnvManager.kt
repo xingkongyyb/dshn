@@ -447,7 +447,14 @@ class EnvManager(
         var anyFileChanged = false
         if (opener != null) {
             for ((assetName, executable) in BUNDLED_ASSETS) {
-                val bytes = opener("dshn/$assetName")
+                val rawBytes = opener("dshn/$assetName")
+                val bytes = if (assetName == BRIDGE_PATCH_ASSET_NAME) {
+                    filterBridgePatchEntries(rawBytes.toString(Charsets.UTF_8)) { containerPath ->
+                        File(rootfs, containerPath.removePrefix("/")).exists()
+                    }.toByteArray(Charsets.UTF_8)
+                } else {
+                    rawBytes
+                }
                 digest.update(assetName.toByteArray(Charsets.UTF_8))
                 digest.update(bytes)
                 val target = File(optDshn, assetName)
@@ -1082,13 +1089,48 @@ function compileResolution(resolution) {
             return patchedHunk1.replaceFirst(targetHunk2, replacementHunk2)
         }
 
+        internal const val BRIDGE_PATCH_ASSET_NAME = "dshn-bridge.patch.yml"
+
         private val BUNDLED_ASSETS = listOf(
-            "dshn-bridge.patch.yml" to false,
+            BRIDGE_PATCH_ASSET_NAME to false,
             "dshn-dns-preload.cjs" to false,
             "dshn-session-bridge.mjs" to true,
             "dshn-mcp-relay.mjs" to true,
             "dshn-pty-runner.mjs" to true
         )
+
+        /**
+         * Drops every `- id: ...` insert entry in `dshn-bridge.patch.yml` whose `name:` is an
+         * absolute container path (e.g. `/opt/node24/lib/node_modules/.../lib/index.js`) that
+         * [pathExists] reports as missing from the DSH tree the patch is about to be staged onto.
+         * Relative entries (e.g. `./dshn-session-bridge.mjs`) and header/comment lines are always
+         * kept untouched. Pure text transform: entry blocks are delimited by lines matching
+         * `^\s*- id:`, so this never depends on a YAML parser and is safe to unit test directly.
+         *
+         * This keeps the staged patch always consistent with whatever DSH package tree is
+         * actually on disk (old or new), instead of referencing optional voice-plugin modules that
+         * only exist in a newer bundle than the one currently installed - the direct cause of the
+         * `ERR_MODULE_NOT_FOUND` errors seen when a new patch lands on an old, not-yet-upgraded rootfs.
+         */
+        internal fun filterBridgePatchEntries(patchText: String, pathExists: (String) -> Boolean): String {
+            val lines = patchText.lines()
+            val entryStartRegex = Regex("""^\s*- id:\s*\S""")
+            val entryStarts = lines.indices.filter { entryStartRegex.containsMatchIn(lines[it]) }
+            if (entryStarts.isEmpty()) return patchText
+
+            val header = lines.subList(0, entryStarts.first())
+            val blocks = entryStarts.mapIndexed { i, start ->
+                val end = entryStarts.getOrElse(i + 1) { lines.size }
+                lines.subList(start, end)
+            }
+            val keptBlocks = blocks.filter { block ->
+                val namePath = block.firstOrNull { it.trimStart().startsWith("name:") }
+                    ?.substringAfter("name:")
+                    ?.trim()
+                namePath == null || !namePath.startsWith("/") || pathExists(namePath)
+            }
+            return (header + keptBlocks.flatten()).joinToString("\n")
+        }
 
         /**
          * Matches `@deepseek-ai/dsh@0.2.3-alpha.3` engine floor: `^24.22.3 || >=26.13.1`.

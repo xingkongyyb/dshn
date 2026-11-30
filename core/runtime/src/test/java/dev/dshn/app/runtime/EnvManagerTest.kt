@@ -342,6 +342,87 @@ class EnvManagerTest {
         assertEquals(null, EnvManager.migrateLegacyCredentialsYamlText("# comment only\n"))
     }
 
+    private val samplePatchYaml = """
+        # Insert-only overlay for DSHN native Android integration.
+        # Does not mutate any file inside @deepseek-ai/dsh.
+        - insert:
+            - id: speech-to-text
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-experimental-speech-to-text/lib/index.js
+              config:
+                defaultProvider: auto
+                autoOrder: [deepseek-asr]
+            - id: speech-to-text-deepseek
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-speech-to-text-deepseek/lib/index.js
+            - id: text-to-speech
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js
+              config:
+                defaultProvider: deepseek-tts
+            - id: text-to-speech-deepseek
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech-deepseek/lib/index.js
+            - id: dshn-session-bridge
+              name: ./dshn-session-bridge.mjs
+
+    """.trimIndent()
+
+    @Test
+    fun filterBridgePatchEntries_keepsEverything_whenAllAbsolutePathsExist() {
+        val result = EnvManager.filterBridgePatchEntries(samplePatchYaml) { true }
+        assertEquals(samplePatchYaml, result)
+    }
+
+    @Test
+    fun filterBridgePatchEntries_dropsMissingVoiceModules_keepsRelativeBridgeEntry() {
+        val result = EnvManager.filterBridgePatchEntries(samplePatchYaml) { false }
+        assertFalse(result.contains("speech-to-text"))
+        assertFalse(result.contains("text-to-speech"))
+        assertTrue(result.contains("- id: dshn-session-bridge"))
+        assertTrue(result.contains("name: ./dshn-session-bridge.mjs"))
+        assertTrue(result.contains("- insert:"))
+        // Still valid/parseable structure: header retained, exactly one entry left.
+        assertEquals(1, Regex("""^\s*- id:""", RegexOption.MULTILINE).findAll(result).count())
+    }
+
+    @Test
+    fun filterBridgePatchEntries_isIdempotent() {
+        val existingPaths = setOf(
+            "/opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js"
+        )
+        val once = EnvManager.filterBridgePatchEntries(samplePatchYaml) { existingPaths.contains(it) }
+        val twice = EnvManager.filterBridgePatchEntries(once) { existingPaths.contains(it) }
+        assertEquals(once, twice)
+        assertTrue(once.contains("- id: text-to-speech\n"))
+        assertFalse(once.contains("- id: speech-to-text\n"))
+        assertFalse(once.contains("- id: text-to-speech-deepseek"))
+    }
+
+    @Test
+    fun ensureRuntimeAssets_stagesBridgePatchFilteredToWhatIsActuallyOnDiskRootfs() {
+        val filesDir = tmp.newFolder("files-patch-filter")
+        val rootfs = setupFakeRootfs(filesDir)
+        // Only the text-to-speech voice module exists in this (older) DSH tree; the others + the
+        // deepseek companion packages do not.
+        File(
+            rootfs,
+            "opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js"
+        ).apply { parentFile!!.mkdirs(); writeText("// present\n") }
+
+        val env = EnvManager(
+            filesDir = filesDir,
+            assetOpener = { path ->
+                if (path == "dshn/dshn-bridge.patch.yml") samplePatchYaml.toByteArray(Charsets.UTF_8)
+                else "// asset:$path\n".toByteArray()
+            },
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") }
+        )
+
+        env.ensureRuntimeAssets()
+        val staged = File(rootfs, "opt/dshn/dshn-bridge.patch.yml").readText(Charsets.UTF_8)
+        assertTrue(staged.contains("- id: text-to-speech\n"))
+        assertFalse(staged.contains("- id: speech-to-text"))
+        assertFalse(staged.contains("- id: text-to-speech-deepseek"))
+        assertTrue(staged.contains("- id: dshn-session-bridge"))
+    }
+
     private fun sha256(data: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
