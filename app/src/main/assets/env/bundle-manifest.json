@@ -1,10 +1,10 @@
 {
     "schemaVersion":  1,
-    "bundleVersion":  "0.3.3-u24.04.5-n24.22.3-dsh0.2.3-alpha.3-acp-glibc",
+    "bundleVersion":  "0.3.4-u24.04.5-n24.22.3-dsh0.2.3-alpha.3-pnpm10.34.9-acp-glibc",
     "ubuntuVersion":  "24.04.5",
     "nodeVersion":  "v24.22.3",
     "dshVersion":  "0.2.3-alpha.3",
-    "minFreeSpaceMb":  600,
+    "minFreeSpaceMb":  620,
     "caCertAssetPath":  "env/ca-certificates.crt",
     "archives":  [
                      {
@@ -36,12 +36,30 @@
                          "stripComponents":  0,
                          "sizeBytes":  33877044,
                          "sha256":  "01a153ad05de1b99a7b872d98645f05df67a61fc46add718461f8a3e317e32e0"
+                     },
+                     {
+                         "id":  "pnpm",
+                         "labelZh":  "pnpm 10.34.9（插件安装工具）",
+                         "labelEn":  "pnpm 10.34.9 (plugin package manager)",
+                         "assetPath":  "env/pnpm-10.34.9.tgz.bin",
+                         "targetSubdir":  "opt/node24/lib/node_modules/pnpm",
+                         "stripComponents":  1,
+                         "sizeBytes":  4895615,
+                         "sha256":  "7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f"
                      }
                  ],
     "symlinks":  [
                      {
                          "linkPath":  "opt/node24/bin/dsh",
                          "target":  "../lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+                     },
+                     {
+                         "linkPath":  "opt/node24/bin/pnpm",
+                         "target":  "../lib/node_modules/pnpm/bin/pnpm.cjs"
+                     },
+                     {
+                         "linkPath":  "opt/node24/bin/pnpx",
+                         "target":  "../lib/node_modules/pnpm/bin/pnpx.cjs"
                      }
                  ]
 }

@@ -38,6 +38,7 @@ import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.security.AuditLogger
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.app.security.RootPolicyMode
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +94,11 @@ class SettingsViewModel(
 
     private val _localPluginStagingBytes = MutableStateFlow(0L)
     val localPluginStagingBytes: StateFlow<Long> = _localPluginStagingBytes.asStateFlow()
+
+    // Guards importGitPlugin/importLocalPlugin against a fast double-tap on the install confirm
+    // dialog: runtimeSessionCoordinator's own busy guard only covers the final bridge registration
+    // call, leaving the earlier download/stage phase (which can take seconds) unguarded.
+    private val pluginImportInFlight = AtomicBoolean(false)
 
     private val _thirdPartyFetchStates = MutableStateFlow<Map<String, ThirdPartyFetchUiState>>(emptyMap())
     val thirdPartyFetchStates: StateFlow<Map<String, ThirdPartyFetchUiState>> = _thirdPartyFetchStates.asStateFlow()
@@ -735,6 +741,13 @@ class SettingsViewModel(
             onCompleted(false)
             return
         }
+        // Ignore a second request (e.g. a fast double-tap on the install confirm dialog) while the
+        // download/stage phase is in flight - runtimeSessionCoordinator's own busy guard only
+        // covers the later bridge registration call, not this earlier phase.
+        if (!pluginImportInFlight.compareAndSet(false, true)) {
+            onCompleted(false)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             statusBannerBus.showLocalized(
                 "正在从 Git 仓库拉取插件包（无需容器内 git）…",
@@ -750,6 +763,7 @@ class SettingsViewModel(
             _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
             staged.fold(
                 onSuccess = { item ->
+                    pluginImportInFlight.set(false)
                     runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
                         viewModelScope.launch(Dispatchers.IO) {
                             if (!ok) {
@@ -762,6 +776,7 @@ class SettingsViewModel(
                     }
                 },
                 onFailure = { err ->
+                    pluginImportInFlight.set(false)
                     statusBannerBus.showLocalized(
                         "Git 插件导入失败：${err.message}",
                         "Git plugin import failed: ${err.message}"
@@ -780,6 +795,10 @@ class SettingsViewModel(
             )
             return
         }
+        // Same double-tap guard as importGitPlugin (see comment there).
+        if (!pluginImportInFlight.compareAndSet(false, true)) {
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             statusBannerBus.showLocalized(
                 "正在导入本地插件包…",
@@ -793,6 +812,7 @@ class SettingsViewModel(
             _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
             staged.fold(
                 onSuccess = { item ->
+                    pluginImportInFlight.set(false)
                     runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
                         viewModelScope.launch(Dispatchers.IO) {
                             if (!ok) {
@@ -805,6 +825,7 @@ class SettingsViewModel(
                     }
                 },
                 onFailure = { err ->
+                    pluginImportInFlight.set(false)
                     statusBannerBus.showLocalized(
                         "本地插件导入失败：${err.message}",
                         "Local plugin import failed: ${err.message}"

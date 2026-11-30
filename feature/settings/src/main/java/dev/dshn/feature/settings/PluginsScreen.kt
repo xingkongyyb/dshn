@@ -245,16 +245,16 @@ fun PluginsScreen(
             // Missing pnpm banner (needed for installing third-party / on-demand plugins)
             if (runtimeUsable && snapshot != null && snapshot?.available == true && snapshot?.pnpmAvailable == false) {
                 item {
-                    val installingPnpm = busyName == "__pnpm__"
+                    val installingPnpm = busyName == "__pnpm__" || busyName == "__install__"
                     InfoBanner(
                         title = tr("安装外部插件需要 pnpm", "pnpm required for external plugins"),
                         text = tr(
-                            "下方「内置可选插件」可直接免下载开关。如需安装 npm / GitHub 第三方插件或官方按需插件，请先在容器内安装 pnpm。",
-                            "Built-in optional bundles below can be toggled offline. To install npm/GitHub or on-demand bundles, install pnpm in the container first."
+                            "下方「内置可选插件」可直接免下载开关。首次安装 npm / GitHub 第三方插件或官方按需插件时，会自动联网准备 pnpm（约需 1 分钟），无需手动操作；下方按钮仅用于手动预装/修复。",
+                            "Built-in optional bundles below can be toggled offline. The first npm/GitHub or on-demand install automatically prepares pnpm over the network (about 1 minute) - no manual step needed. The button below is only for manually pre-installing or repairing it."
                         ),
                         tone = PillTone.INFO,
                         progress = installingPnpm,
-                        actionLabel = if (installingPnpm) null else tr("安装 pnpm", "Install pnpm"),
+                        actionLabel = if (installingPnpm) null else tr("安装 pnpm（可选）", "Install pnpm (optional)"),
                         onAction = { vm.installPnpm() }
                     )
                 }

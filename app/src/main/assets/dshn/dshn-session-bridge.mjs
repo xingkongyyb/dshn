@@ -828,9 +828,12 @@ export function apply(ctx) {
             PATH: `/opt/node24/bin:${process.env.PATH || "/usr/local/bin:/usr/bin:/bin"}`,
           };
           const output = await new Promise((resolve) => {
+            // Repair path for environments without the bundled pnpm archive. Pin the same pure-JS
+            // pnpm the APK bundles (env/pnpm-*.tgz.bin): pnpm >= 12 ships per-platform native
+            // executables instead of bin/pnpm.cjs.
             execFile(
               npmBin,
-              ["install", "-g", "pnpm", "--no-audit", "--no-fund"],
+              ["install", "-g", "pnpm@10.34.9", "--no-audit", "--no-fund"],
               { env, timeout: 150000, maxBuffer: 1024 * 1024 },
               (error, stdout, stderr) => {
                 resolve({
