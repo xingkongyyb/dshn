@@ -100,14 +100,21 @@ class DeviceBridgeMcpServer(
     private val rootFilesDir = File(context.filesDir.absolutePath.replaceFirst("/data/user/0/", "/data/data/"))
     private val bridgeDir = File(rootFilesDir, "bridge")
     private val sockFile = File(bridgeDir, "device-mcp.sock")
+    private val httpDescriptorFile = File(bridgeDir, DeviceBridgeHttpTransport.DESCRIPTOR_FILE_NAME)
     private val screensDir = File(bridgeDir, "screens")
 
     private var acceptJob: Job? = null
     private var serverSocket: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
+    private val httpTransport = DeviceBridgeHttpTransport(
+        scope = scope,
+        descriptorFile = httpDescriptorFile,
+        dispatchRpc = ::dispatchRpc
+    )
     private val virtualObserveRateLimiter = VirtualObserveRateLimiter()
 
     fun start() {
+        runCatching { httpTransport.start() }
         if (acceptJob?.isActive == true) return
         acceptJob = scope.launch(Dispatchers.IO) {
             if (!bridgeDir.exists()) bridgeDir.mkdirs()
@@ -139,6 +146,7 @@ class DeviceBridgeMcpServer(
     }
 
     fun stop() {
+        httpTransport.stop()
         acceptJob?.cancel()
         acceptJob = null
         runCatching { serverSocket?.close() }
@@ -167,6 +175,15 @@ class DeviceBridgeMcpServer(
                         put("jsonrpc", "2.0")
                         put("id", id)
                         put("result", result)
+                    }
+                } catch (e: UnknownMcpMethodException) {
+                    buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", id)
+                        put("error", buildJsonObject {
+                            put("code", -32601)
+                            put("message", e.message ?: "Method not found")
+                        })
                     }
                 } catch (t: Throwable) {
                     buildJsonObject {
@@ -215,7 +232,7 @@ class DeviceBridgeMcpServer(
         "ping" -> buildJsonObject {}
         "tools/list" -> buildJsonObject { put("tools", toolDefinitionsJson()) }
         "tools/call" -> handleToolCall(params)
-        else -> throw IllegalArgumentException("Unsupported MCP method: $method")
+        else -> throw UnknownMcpMethodException(method)
     }
 
     private suspend fun handleToolCall(params: JsonObject): JsonObject {

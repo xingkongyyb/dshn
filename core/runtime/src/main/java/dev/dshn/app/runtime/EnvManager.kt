@@ -16,6 +16,7 @@ import java.security.MessageDigest
 data class EnvManifest(
     val schemaVersion: Int = 1,
     val assetBundleHash: String = "",
+    val apkFingerprint: String = "",
     val bundledEnvVersion: String = "",
     val dshVersion: String = "",
     val nodeVersion: String = "",
@@ -118,7 +119,8 @@ class EnvManager(
     private val assetStreamOpener: ((String) -> InputStream)? = null,
     private val posixOps: TarGzExtractor.PosixFsOps = TarGzExtractor.DefaultPosixFsOps,
     private val assetApkSliceOpener: ((String) -> Triple<String, Long, Long>?)? = null,
-    private val nativeLibDir: File? = null
+    private val nativeLibDir: File? = null,
+    private val apkFingerprintProvider: () -> String = { "" }
 ) {
     constructor(context: Context, launcher: ContainerLauncher = ContainerLauncher(context)) : this(
         filesDir = context.filesDir,
@@ -136,7 +138,15 @@ class EnvManager(
                 null
             }
         },
-        nativeLibDir = launcher.nativeLibDir
+        nativeLibDir = launcher.nativeLibDir,
+        apkFingerprintProvider = {
+            try {
+                val apk = File(context.applicationInfo.sourceDir)
+                if (apk.isFile) "${apk.length()}:${apk.lastModified()}" else ""
+            } catch (_: Throwable) {
+                ""
+            }
+        }
     )
 
     private fun openAssetStream(assetPath: String): InputStream? {
@@ -353,7 +363,7 @@ class EnvManager(
             }
             if (backupOld.exists()) backupOld.deleteRecursively()
 
-            val synced = ensureRuntimeAssets().copy(
+            val synced = ensureRuntimeAssets(force = true).copy(
                 bundledEnvVersion = bundle.bundleVersion,
                 nodeVersion = readNodePackageVersion().ifEmpty { bundle.nodeVersion },
                 dshVersion = readDshPackageVersion().ifEmpty { bundle.dshVersion }
@@ -432,7 +442,7 @@ class EnvManager(
 
     fun isRootfsReady(): Boolean = File(rootfs, "bin/sh").exists() && File(rootfs, "opt/node24/bin/node").exists()
 
-    fun ensureRuntimeAssets(): EnvManifest {
+    fun ensureRuntimeAssets(force: Boolean = false): EnvManifest {
         ensureEnvInitialized()
         val current = loadManifest()
         if (!isRootfsReady()) {
@@ -443,6 +453,24 @@ class EnvManager(
 
         val optDshn = File(rootfs, "opt/dshn").apply { mkdirs() }
         val opener = assetOpener
+        val apkStamp = runCatching { apkFingerprintProvider() }.getOrDefault("")
+        val nativeRelaySrc = nativeLibDir?.let { File(it, "libdshn_mcp_relay.so") }
+        // Fast path on steady cold boots: when the APK fingerprint matches the persisted manifest and
+        // every staged asset/resolv.conf is present and non-empty, skip redundant APK reads & SHA-256
+        // across both :app and :runtime startup paths.
+        if (!force &&
+            apkStamp.isNotEmpty() &&
+            current.rootfsReady &&
+            current.assetBundleHash.isNotEmpty() &&
+            current.apkFingerprint == apkStamp &&
+            current.dshVersion.isNotEmpty() &&
+            current.nodeVersion.isNotEmpty() &&
+            manifestFile.exists() &&
+            hasAllStagedAssetsOnDisk(optDshn, opener != null, nativeRelaySrc)
+        ) {
+            return current
+        }
+
         val digest = MessageDigest.getInstance("SHA-256")
         var anyFileChanged = false
         if (opener != null) {
@@ -472,7 +500,6 @@ class EnvManager(
             }
         }
         // Stage static Rust MCP UDS relay binary inside container opt/dshn/ if bundled in jniLibs
-        val nativeRelaySrc = nativeLibDir?.let { File(it, "libdshn_mcp_relay.so") }
         if (nativeRelaySrc != null && nativeRelaySrc.isFile) {
             val nativeRelayDst = File(optDshn, "dshn-mcp-relay")
             val srcBytes = nativeRelaySrc.readBytes()
@@ -496,6 +523,7 @@ class EnvManager(
         val nextNodeVer = nodePkgVer.ifEmpty { current.nodeVersion }
         val unchanged = current.rootfsReady &&
             current.assetBundleHash == bundleHash &&
+            current.apkFingerprint == apkStamp &&
             current.dshVersion == nextDshVer &&
             current.nodeVersion == nextNodeVer &&
             !anyFileChanged &&
@@ -507,6 +535,7 @@ class EnvManager(
         }
         val updated = current.copy(
             assetBundleHash = bundleHash,
+            apkFingerprint = apkStamp,
             dshVersion = nextDshVer,
             nodeVersion = nextNodeVer,
             rootfsReady = true,
@@ -514,6 +543,26 @@ class EnvManager(
         )
         saveManifest(updated)
         return updated
+    }
+
+    private fun hasAllStagedAssetsOnDisk(
+        optDshn: File,
+        hasBundledAssets: Boolean,
+        nativeRelaySrc: File?
+    ): Boolean {
+        if (hasBundledAssets) {
+            for ((assetName, _) in BUNDLED_ASSETS) {
+                val f = File(optDshn, assetName)
+                if (!f.isFile || f.length() <= 0L) return false
+            }
+        }
+        if (nativeRelaySrc != null && nativeRelaySrc.isFile) {
+            val relay = File(optDshn, "dshn-mcp-relay")
+            if (!relay.isFile || relay.length() != nativeRelaySrc.length()) return false
+        }
+        val resolv = File(rootfs, "etc/resolv.conf")
+        if (!resolv.isFile || resolv.length() <= 0L) return false
+        return true
     }
 
     /**

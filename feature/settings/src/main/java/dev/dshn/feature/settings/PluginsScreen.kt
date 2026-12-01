@@ -3,17 +3,22 @@ package dev.dshn.feature.settings
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -31,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,10 +62,10 @@ import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.DshnSectionCard
 import dev.dshn.core.ui.InfoBanner
+import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsDivider
-import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
 import java.util.Locale
@@ -202,10 +208,16 @@ fun PluginsScreen(
             }
         }
     ) { inner ->
-        SettingsList(inner) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(inner),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.Top
+        ) {
             // Runtime not ready banner
             if (!runtimeUsable) {
-                item {
+                item(key = "banner_runtime") {
                     InfoBanner(
                         title = tr("运行环境尚未就绪", "Runtime is not running"),
                         text = tr(
@@ -217,12 +229,13 @@ fun PluginsScreen(
                         progress = runtime.state == RuntimeLifecycleState.STARTING,
                         onAction = { vm.startRuntimeAndAttach() }
                     )
+                    Spacer(Modifier.height(14.dp))
                 }
             }
 
             // Restart required banner
             if (restartRequired) {
-                item {
+                item(key = "banner_restart") {
                     InfoBanner(
                         title = tr("需要重启运行环境", "Restart required"),
                         text = tr(
@@ -233,12 +246,13 @@ fun PluginsScreen(
                         actionLabel = tr("立即重启", "Restart now"),
                         onAction = { vm.restartRuntime() }
                     )
+                    Spacer(Modifier.height(14.dp))
                 }
             }
 
             // Missing pnpm banner (needed for installing third-party / on-demand plugins)
             if (runtimeUsable && snapshot != null && snapshot?.available == true && snapshot?.pnpmAvailable == false) {
-                item {
+                item(key = "banner_pnpm") {
                     val installingPnpm = busyName == "__pnpm__"
                     InfoBanner(
                         title = tr("首次安装外部插件会自动准备 pnpm", "pnpm will be prepared on first external install"),
@@ -251,24 +265,26 @@ fun PluginsScreen(
                         actionLabel = if (installingPnpm) null else tr("安装 pnpm（可选）", "Install pnpm (optional)"),
                         onAction = { vm.installPnpm() }
                     )
+                    Spacer(Modifier.height(14.dp))
                 }
             }
 
             // Error banner
             if (!error.isNullOrBlank()) {
-                item {
+                item(key = "banner_error") {
                     InfoBanner(
                         text = error.orEmpty(),
                         tone = PillTone.ERROR,
                         actionLabel = if (runtimeUsable) tr("重试", "Retry") else null,
                         onAction = { vm.refreshPlugins() }
                     )
+                    Spacer(Modifier.height(14.dp))
                 }
             }
 
-            // Install third-party / npm / GitHub / local plugin card
+            // Install third-party / npm / local plugin card
             if (runtimeUsable) {
-                item {
+                item(key = "card_install") {
                     val installing = busyName == "__install__"
                     DshnSectionCard(
                         title = tr("安装或导入插件", "Install or import plugin"),
@@ -366,12 +382,13 @@ fun PluginsScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
             // Initial loading state
             if (runtimeUsable && loading && snapshot == null) {
-                item {
+                item(key = "loading_spinner") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -385,94 +402,66 @@ fun PluginsScreen(
 
             // 1. User-installed external bundles
             if (installedExternal.isNotEmpty()) {
-                item {
-                    SettingsGroup(
-                        title = tr("已安装的外部插件 (${installedExternal.size})", "Installed plugins (${installedExternal.size})")
-                    ) {
-                        installedExternal.forEachIndexed { idx, bundle ->
-                            if (idx > 0) SettingsDivider(indent = 16.dp)
-                            PluginBundleRow(
-                                bundle = bundle,
-                                busy = busyName == bundle.name,
-                                anyBusy = busyName != null,
-                                onToggle = { vm.setPluginEnabled(bundle.name, it) },
-                                onInstall = { pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
-                                onRequestRemove = { pendingRemove = bundle }
-                            )
-                        }
-                    }
-                }
+                pluginBundleSection(
+                    sectionKey = "external",
+                    titleZh = "已安装的外部插件 (${installedExternal.size})",
+                    titleEn = "Installed plugins (${installedExternal.size})",
+                    bundles = installedExternal,
+                    busyPredicate = { busyName == it.name },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
+                    onRequestRemove = { bundle -> pendingRemove = bundle }
+                )
             }
 
             // 2. Shipped official optional bundles (instant toggle, zero download)
             if (shippedOptional.isNotEmpty()) {
-                item {
-                    SettingsGroup(
-                        title = tr("内置可选插件 (${shippedOptional.size})", "Built-in optional bundles (${shippedOptional.size})"),
-                        footer = tr(
-                            "以上插件已随 DSH 内置，直接开关并重启运行环境即可生效，无需联网下载。",
-                            "These bundles ship with DSH and require no download. Toggle and restart the runtime to apply."
-                        )
-                    ) {
-                        shippedOptional.forEachIndexed { idx, bundle ->
-                            if (idx > 0) SettingsDivider(indent = 16.dp)
-                            PluginBundleRow(
-                                bundle = bundle,
-                                busy = busyName == bundle.name,
-                                anyBusy = busyName != null,
-                                onToggle = { vm.setPluginEnabled(bundle.name, it) },
-                                onInstall = { vm.installPlugin(bundle.name) },
-                                onRequestRemove = null
-                            )
-                        }
-                    }
-                }
+                pluginBundleSection(
+                    sectionKey = "shipped",
+                    titleZh = "内置可选插件 (${shippedOptional.size})",
+                    titleEn = "Built-in optional bundles (${shippedOptional.size})",
+                    footerZh = "以上插件已随 DSH 内置，直接开关并重启运行环境即可生效，无需联网下载。",
+                    footerEn = "These bundles ship with DSH and require no download. Toggle and restart the runtime to apply.",
+                    bundles = shippedOptional,
+                    busyPredicate = { busyName == it.name },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> vm.installPlugin(bundle.name) },
+                    onRequestRemove = null
+                )
             }
 
             // 3. Official on-demand bundles
             if (officialOnDemand.isNotEmpty()) {
-                item {
-                    SettingsGroup(
-                        title = tr("官方按需插件 (${officialOnDemand.size})", "Official on-demand bundles (${officialOnDemand.size})")
-                    ) {
-                        officialOnDemand.forEachIndexed { idx, bundle ->
-                            if (idx > 0) SettingsDivider(indent = 16.dp)
-                            PluginBundleRow(
-                                bundle = bundle,
-                                busy = busyName == bundle.name || busyName == "__install__",
-                                anyBusy = busyName != null,
-                                onToggle = { vm.setPluginEnabled(bundle.name, it) },
-                                onInstall = { pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
-                                onRequestRemove = null
-                            )
-                        }
-                    }
-                }
+                pluginBundleSection(
+                    sectionKey = "ondemand",
+                    titleZh = "官方按需插件 (${officialOnDemand.size})",
+                    titleEn = "Official on-demand bundles (${officialOnDemand.size})",
+                    bundles = officialOnDemand,
+                    busyPredicate = { busyName == it.name || busyName == "__install__" },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
+                    onRequestRemove = null
+                )
             }
 
             // 4. Core protected bundles
             if (coreBuiltIn.isNotEmpty()) {
-                item {
-                    SettingsGroup(
-                        title = tr("核心内置组件 (${coreBuiltIn.size})", "Core bundles (${coreBuiltIn.size})"),
-                        footer = tr(
-                            "核心组件维持 ACP 与基础工具运行，处于受保护状态不可停用。",
-                            "Core bundles power ACP and base tools and are protected from disabling."
-                        )
-                    ) {
-                        coreBuiltIn.forEachIndexed { idx, bundle ->
-                            if (idx > 0) SettingsDivider(indent = 16.dp)
-                            PluginBundleRow(
-                                bundle = bundle,
-                                busy = false,
-                                anyBusy = busyName != null,
-                                onToggle = {},
-                                onInstall = {},
-                                onRequestRemove = null
-                            )
-                        }
-                    }
-                }
+                pluginBundleSection(
+                    sectionKey = "core",
+                    titleZh = "核心内置组件 (${coreBuiltIn.size})",
+                    titleEn = "Core bundles (${coreBuiltIn.size})",
+                    footerZh = "核心组件维持 ACP 与基础工具运行，处于受保护状态不可停用。",
+                    footerEn = "Core bundles power ACP and base tools and are protected from disabling.",
+                    bundles = coreBuiltIn,
+                    busyPredicate = { false },
+                    anyBusy = busyName != null,
+                    onToggle = { _, _ -> },
+                    onInstall = { _ -> },
+                    onRequestRemove = null
+                )
             }
         }
     }
@@ -682,5 +671,71 @@ private fun PluginBundleRow(
                 color = MaterialTheme.colorScheme.error
             )
         }
+    }
+}
+
+private fun LazyListScope.pluginBundleSection(
+    sectionKey: String,
+    titleZh: String,
+    titleEn: String,
+    bundles: List<PluginBundleInfo>,
+    busyPredicate: (PluginBundleInfo) -> Boolean,
+    anyBusy: Boolean,
+    onToggle: (PluginBundleInfo, Boolean) -> Unit,
+    onInstall: (PluginBundleInfo) -> Unit,
+    onRequestRemove: ((PluginBundleInfo) -> Unit)?,
+    footerZh: String? = null,
+    footerEn: String? = null
+) {
+    item(key = "${sectionKey}_header") {
+        Text(
+            text = tr(titleZh, titleEn),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+        )
+    }
+    itemsIndexed(
+        items = bundles,
+        key = { _, bundle -> "${sectionKey}_${bundle.name}" }
+    ) { idx, bundle ->
+        val semantic = LocalDshnColors.current
+        val isFirst = idx == 0
+        val isLast = idx == bundles.lastIndex
+        val shape = RoundedCornerShape(
+            topStart = if (isFirst) 20.dp else 0.dp,
+            topEnd = if (isFirst) 20.dp else 0.dp,
+            bottomStart = if (isLast) 20.dp else 0.dp,
+            bottomEnd = if (isLast) 20.dp else 0.dp
+        )
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                if (idx > 0) SettingsDivider(indent = 16.dp)
+                PluginBundleRow(
+                    bundle = bundle,
+                    busy = busyPredicate(bundle),
+                    anyBusy = anyBusy,
+                    onToggle = { onToggle(bundle, it) },
+                    onInstall = { onInstall(bundle) },
+                    onRequestRemove = onRequestRemove?.let { cb -> { cb(bundle) } }
+                )
+            }
+        }
+    }
+    item(key = "${sectionKey}_footer") {
+        if (!footerZh.isNullOrBlank() && !footerEn.isNullOrBlank()) {
+            Text(
+                text = tr(footerZh, footerEn),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp, top = 8.dp)
+            )
+        }
+        Spacer(Modifier.height(22.dp))
     }
 }

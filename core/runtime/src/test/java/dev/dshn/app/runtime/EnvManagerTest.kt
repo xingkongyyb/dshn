@@ -365,6 +365,65 @@ class EnvManagerTest {
         assertTrue(staged.contains("- id: dshn-session-bridge"))
     }
 
+    @Test
+    fun ensureRuntimeAssetsSkipsRedundantReadsWhenApkFingerprintMatches() {
+        val filesDir = tmp.newFolder("files-env-fast")
+        val rootfs = File(filesDir, "linux/ubuntu").apply { mkdirs() }
+        File(rootfs, "bin/sh").apply { parentFile?.mkdirs(); writeText("#!/bin/sh\n") }
+        File(rootfs, "opt/node24/bin/node").apply { parentFile?.mkdirs(); writeText("node") }
+        File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
+            parentFile?.mkdirs()
+            writeText("""{"version":"0.2.2-rc.5"}""")
+        }
+        File(rootfs, "opt/node24/include/node/node_version.h").apply {
+            parentFile?.mkdirs()
+            writeText("#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 22\n#define NODE_PATCH_VERSION 3\n")
+        }
+
+        val assets = mapOf(
+            "dshn/dshn-bridge.patch.yml" to "# patch\n".toByteArray(),
+            "dshn/dshn-dns-preload.cjs" to "// dns\n".toByteArray(),
+            "dshn/dshn-session-bridge.mjs" to "// bridge\n".toByteArray(),
+            "dshn/dshn-mcp-relay.mjs" to "// relay\n".toByteArray(),
+            "dshn/dshn-pty-runner.mjs" to "// pty\n".toByteArray()
+        )
+        var openerCalls = 0
+        var apkStamp = "133185162:1796128000000"
+        val env = EnvManager(
+            filesDir = filesDir,
+            assetOpener = { p ->
+                openerCalls++
+                assets[p] ?: error("missing $p")
+            },
+            apkFingerprintProvider = { apkStamp }
+        )
+
+        val first = env.ensureRuntimeAssets()
+        assertTrue(first.rootfsReady)
+        assertEquals(apkStamp, first.apkFingerprint)
+        assertTrue(openerCalls >= 5)
+
+        val callsAfterFirst = openerCalls
+        val second = env.ensureRuntimeAssets()
+        assertEquals(first.assetBundleHash, second.assetBundleHash)
+        assertEquals(callsAfterFirst, openerCalls)
+
+        env.ensureRuntimeAssets(force = true)
+        assertTrue(openerCalls > callsAfterFirst)
+
+        val callsAfterForce = openerCalls
+        apkStamp = "133199999:1796129000000"
+        val updated = env.ensureRuntimeAssets()
+        assertEquals(apkStamp, updated.apkFingerprint)
+        assertTrue(openerCalls > callsAfterForce)
+
+        val callsAfterUpdate = openerCalls
+        File(rootfs, "opt/dshn/dshn-session-bridge.mjs").delete()
+        env.ensureRuntimeAssets()
+        assertTrue(File(rootfs, "opt/dshn/dshn-session-bridge.mjs").isFile)
+        assertTrue(openerCalls > callsAfterUpdate)
+    }
+
     private fun sha256(data: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 

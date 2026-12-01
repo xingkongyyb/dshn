@@ -131,7 +131,7 @@ class EnvironmentCoordinator(
         if (_envChecking.value || _envInstallProgress.value.inProgress) return
         scope.launch(Dispatchers.IO) {
             _envChecking.value = true
-            runCatching { envManager.ensureRuntimeAssets() }
+            runCatching { envManager.ensureRuntimeAssets(force = true) }
                 .onSuccess { _envManifest.value = it }
             delay(350) // let the checklist animation read as a real check
             _envChecking.value = false

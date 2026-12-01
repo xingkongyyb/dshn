@@ -28,6 +28,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,6 +36,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.nio.channels.FileLock
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -521,34 +525,16 @@ class RuntimeSupervisor(
     }
 
     private fun deviceBridgeMcpConfig(): List<McpServerConfig> {
-        // On-demand MCP attachment: skip spawning a relay process per session when Device Bridge is disabled.
+        // On-demand MCP attachment: skip attaching MCP when Device Bridge is disabled.
         if (!settingsStore.current().bridgeEnabled) {
             return emptyList()
         }
-        val nativeRelay = File(launcher.rootfs, "opt/dshn/dshn-mcp-relay")
-        val hostSock = File(launcher.bridgeDir, "device-mcp.sock").absolutePath
-        return if (nativeRelay.isFile && nativeRelay.canExecute()) {
-            listOf(
-                McpServerConfig.Stdio(
-                    name = "dshn-device-bridge",
-                    command = "/opt/dshn/dshn-mcp-relay",
-                    args = emptyList(),
-                    env = mapOf(
-                        "DSHN_DEVICE_MCP_SOCK" to "/run/dshn-bridge/device-mcp.sock",
-                        "DSHN_DEVICE_MCP_HOST_SOCK" to hostSock
-                    )
-                )
-            )
-        } else {
-            listOf(
-                McpServerConfig.Stdio(
-                    name = "dshn-device-bridge",
-                    command = "/opt/node24/bin/node",
-                    args = listOf("/opt/dshn/dshn-mcp-relay.mjs"),
-                    env = mapOf("DSHN_DEVICE_MCP_SOCK" to "/run/dshn-bridge/device-mcp.sock")
-                )
-            )
-        }
+        return resolveDeviceBridgeMcpConfig(
+            httpMcpSupported = acpClient?.agentCapabilities?.httpMcp == true,
+            httpDescriptorFile = File(launcher.bridgeDir, DEVICE_BRIDGE_HTTP_DESCRIPTOR),
+            nativeRelayFile = File(launcher.rootfs, "opt/dshn/dshn-mcp-relay"),
+            hostSockPath = File(launcher.bridgeDir, "device-mcp.sock").absolutePath
+        )
     }
 
     suspend fun newSession(cwd: String): String {
@@ -965,6 +951,7 @@ class RuntimeSupervisor(
         private const val TAG = "DSHN-Supervisor"
         private const val MAX_CRASHES_PER_MINUTE = 3
         private const val MAX_RUNTIME_LOG_BYTES = 512 * 1024L
+        internal const val DEVICE_BRIDGE_HTTP_DESCRIPTOR = "device-mcp-http.json"
 
         internal fun isSessionAlreadyActiveError(message: String?): Boolean {
             if (message.isNullOrBlank()) return false
@@ -977,5 +964,73 @@ class RuntimeSupervisor(
             val m = message.lowercase()
             return m.contains("not found") || m.contains("unknown session") || m.contains("not active") || m.contains("not open")
         }
+
+        internal fun resolveDeviceBridgeMcpConfig(
+            httpMcpSupported: Boolean,
+            httpDescriptorFile: File,
+            nativeRelayFile: File,
+            hostSockPath: String,
+            tcpProbe: (host: String, port: Int) -> Boolean = ::probeLoopbackTcp
+        ): List<McpServerConfig> {
+            if (httpMcpSupported && httpDescriptorFile.isFile) {
+                val httpConfig = parseLiveHttpMcpConfig(httpDescriptorFile, tcpProbe)
+                if (httpConfig != null) {
+                    return listOf(httpConfig)
+                }
+            }
+            return if (nativeRelayFile.isFile && nativeRelayFile.canExecute()) {
+                listOf(
+                    McpServerConfig.Stdio(
+                        name = "dshn-device-bridge",
+                        command = "/opt/dshn/dshn-mcp-relay",
+                        args = emptyList(),
+                        env = mapOf(
+                            "DSHN_DEVICE_MCP_SOCK" to "/run/dshn-bridge/device-mcp.sock",
+                            "DSHN_DEVICE_MCP_HOST_SOCK" to hostSockPath
+                        )
+                    )
+                )
+            } else {
+                listOf(
+                    McpServerConfig.Stdio(
+                        name = "dshn-device-bridge",
+                        command = "/opt/node24/bin/node",
+                        args = listOf("/opt/dshn/dshn-mcp-relay.mjs"),
+                        env = mapOf("DSHN_DEVICE_MCP_SOCK" to "/run/dshn-bridge/device-mcp.sock")
+                    )
+                )
+            }
+        }
+
+        private fun parseLiveHttpMcpConfig(
+            descriptorFile: File,
+            tcpProbe: (host: String, port: Int) -> Boolean
+        ): McpServerConfig.Http? {
+            return runCatching {
+                val obj = Json.parseToJsonElement(descriptorFile.readText(Charsets.UTF_8)).jsonObject
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val token = obj["token"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (url.isEmpty() || token.length < 32) return null
+                val uri = URI(url)
+                if (!uri.scheme.equals("http", ignoreCase = true)) return null
+                val host = uri.host?.lowercase().orEmpty()
+                if (host != "127.0.0.1" && host != "localhost") return null
+                val port = obj["port"]?.jsonPrimitive?.intOrNull ?: uri.port
+                if (port !in 1..65535) return null
+                if (!tcpProbe(host, port)) return null
+                McpServerConfig.Http(
+                    name = "dshn-device-bridge",
+                    url = url,
+                    headers = mapOf("Authorization" to "Bearer $token")
+                )
+            }.getOrNull()
+        }
+
+        private fun probeLoopbackTcp(host: String, port: Int): Boolean = runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(host, port), 200)
+                true
+            }
+        }.getOrDefault(false)
     }
 }

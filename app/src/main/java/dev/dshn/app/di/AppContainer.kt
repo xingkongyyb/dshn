@@ -52,30 +52,36 @@ class AppContainer(application: Application) {
     val confirmationBroker: ConfirmationBroker = ConfirmationBroker(application)
     val statusBannerBus: StatusBannerBus = StatusBannerBus(settingsStore)
     val clipboardHelper: ClipboardHelper = AndroidClipboardHelper(application, statusBannerBus)
-    val deepSeekAccountManager: DeepSeekAccountManager = DeepSeekAccountManager(
-        settingsStore = settingsStore,
-        statusBannerBus = statusBannerBus
-    )
+    val deepSeekAccountManager: DeepSeekAccountManager by lazy {
+        DeepSeekAccountManager(
+            settingsStore = settingsStore,
+            statusBannerBus = statusBannerBus
+        )
+    }
 
-    val virtualDisplayController: VirtualDisplayController = VirtualDisplayController(
-        context = application,
-        scope = appScope,
-        settingsStore = settingsStore,
-        adbClient = adbClient,
-        rootAuthManager = rootAuthManager,
-        auditLogger = auditLogger
-    )
+    val virtualDisplayController: VirtualDisplayController by lazy {
+        VirtualDisplayController(
+            context = application,
+            scope = appScope,
+            settingsStore = settingsStore,
+            adbClient = adbClient,
+            rootAuthManager = rootAuthManager,
+            auditLogger = auditLogger
+        )
+    }
 
-    val deviceBridgeServer: DeviceBridgeMcpServer = DeviceBridgeMcpServer(
-        context = application,
-        scope = appScope,
-        settingsStore = settingsStore,
-        auditLogger = auditLogger,
-        confirmationBroker = confirmationBroker,
-        adbClient = adbClient,
-        rootAuthManager = rootAuthManager,
-        virtualDisplayController = virtualDisplayController
-    )
+    val deviceBridgeServer: DeviceBridgeMcpServer by lazy {
+        DeviceBridgeMcpServer(
+            context = application,
+            scope = appScope,
+            settingsStore = settingsStore,
+            auditLogger = auditLogger,
+            confirmationBroker = confirmationBroker,
+            adbClient = adbClient,
+            rootAuthManager = rootAuthManager,
+            virtualDisplayController = virtualDisplayController
+        )
+    }
 
     val runtimeController: RuntimeController = RuntimeController(application, appScope)
     val terminalPty: TerminalPtySession = TerminalPtySession(containerLauncher, appScope)
@@ -122,14 +128,16 @@ class AppContainer(application: Application) {
         confirmationBroker = confirmationBroker
     )
 
-    val setupViewModelFactory: ViewModelProvider.Factory = SetupViewModel.Factory(
-        settingsStore = settingsStore,
-        environmentCoordinator = environmentCoordinator,
-        runtimeSessionCoordinator = runtimeSessionCoordinator,
-        deepSeekAccountManager = deepSeekAccountManager,
-        clipboardHelper = clipboardHelper,
-        statusBannerBus = statusBannerBus
-    )
+    val setupViewModelFactory: ViewModelProvider.Factory by lazy {
+        SetupViewModel.Factory(
+            settingsStore = settingsStore,
+            environmentCoordinator = environmentCoordinator,
+            runtimeSessionCoordinator = runtimeSessionCoordinator,
+            deepSeekAccountManager = deepSeekAccountManager,
+            clipboardHelper = clipboardHelper,
+            statusBannerBus = statusBannerBus
+        )
+    }
 
     val chatViewModelFactory: ViewModelProvider.Factory = ChatViewModel.Factory(
         settingsStore = settingsStore,
@@ -139,49 +147,57 @@ class AppContainer(application: Application) {
         statusBannerBus = statusBannerBus
     )
 
-    val terminalViewModelFactory: ViewModelProvider.Factory = TerminalViewModel.Factory(
-        settingsStore = settingsStore,
-        environmentCoordinator = environmentCoordinator,
-        runtimeSessionCoordinator = runtimeSessionCoordinator,
-        terminalPty = terminalPty,
-        hostRootShell = hostRootShell,
-        rootAuthManager = rootAuthManager,
-        statusBannerBus = statusBannerBus
-    )
+    val terminalViewModelFactory: ViewModelProvider.Factory by lazy {
+        TerminalViewModel.Factory(
+            settingsStore = settingsStore,
+            environmentCoordinator = environmentCoordinator,
+            runtimeSessionCoordinator = runtimeSessionCoordinator,
+            terminalPty = terminalPty,
+            hostRootShell = hostRootShell,
+            rootAuthManager = rootAuthManager,
+            statusBannerBus = statusBannerBus
+        )
+    }
 
-    val deviceBridgeViewModelFactory: ViewModelProvider.Factory = DeviceBridgeViewModel.Factory(
-        settingsStore = settingsStore,
-        deviceBridgeServer = deviceBridgeServer,
-        adbClient = adbClient,
-        rootAuthManager = rootAuthManager,
-        virtualDisplayController = virtualDisplayController,
-        auditLogger = auditLogger,
-        clipboardHelper = clipboardHelper,
-        statusBannerBus = statusBannerBus
-    )
+    val deviceBridgeViewModelFactory: ViewModelProvider.Factory by lazy {
+        DeviceBridgeViewModel.Factory(
+            settingsStore = settingsStore,
+            deviceBridgeServer = deviceBridgeServer,
+            adbClient = adbClient,
+            rootAuthManager = rootAuthManager,
+            virtualDisplayController = virtualDisplayController,
+            auditLogger = auditLogger,
+            clipboardHelper = clipboardHelper,
+            statusBannerBus = statusBannerBus
+        )
+    }
 
-    val settingsViewModelFactory: ViewModelProvider.Factory = SettingsViewModel.Factory(
-        settingsStore = settingsStore,
-        runtimeSessionCoordinator = runtimeSessionCoordinator,
-        environmentCoordinator = environmentCoordinator,
-        deepSeekAccountManager = deepSeekAccountManager,
-        rootAuthManager = rootAuthManager,
-        auditLogger = auditLogger,
-        clipboardHelper = clipboardHelper,
-        statusBannerBus = statusBannerBus
-    )
+    val settingsViewModelFactory: ViewModelProvider.Factory by lazy {
+        SettingsViewModel.Factory(
+            settingsStore = settingsStore,
+            runtimeSessionCoordinator = runtimeSessionCoordinator,
+            environmentCoordinator = environmentCoordinator,
+            deepSeekAccountManager = deepSeekAccountManager,
+            rootAuthManager = rootAuthManager,
+            auditLogger = auditLogger,
+            clipboardHelper = clipboardHelper,
+            statusBannerBus = statusBannerBus
+        )
+    }
 
-    val envDiagnosticsViewModelFactory: ViewModelProvider.Factory = EnvironmentDiagnosticsViewModel.Factory(
-        settingsStore = settingsStore,
-        envManager = envManager,
-        environmentCoordinator = environmentCoordinator,
-        runtimeSessionCoordinator = runtimeSessionCoordinator,
-        rootAuthManager = rootAuthManager,
-        auditLogger = auditLogger,
-        clipboardHelper = clipboardHelper,
-        statusBannerBus = statusBannerBus,
-        cacheDir = application.cacheDir
-    )
+    val envDiagnosticsViewModelFactory: ViewModelProvider.Factory by lazy {
+        EnvironmentDiagnosticsViewModel.Factory(
+            settingsStore = settingsStore,
+            envManager = envManager,
+            environmentCoordinator = environmentCoordinator,
+            runtimeSessionCoordinator = runtimeSessionCoordinator,
+            rootAuthManager = rootAuthManager,
+            auditLogger = auditLogger,
+            clipboardHelper = clipboardHelper,
+            statusBannerBus = statusBannerBus,
+            cacheDir = application.cacheDir
+        )
+    }
 
     init {
         WirelessAdbPairingCoordinator.attach(adbClient, settingsStore, auditLogger)
@@ -189,12 +205,18 @@ class AppContainer(application: Application) {
 
         runtimeController.bind()
 
+        // Critical runtime-boot path: start Device Bridge transport (binds loopback HTTP + UDS
+        // immediately) and launch container/runtime initialization without waiting for su probing.
         appScope.launch(Dispatchers.IO) {
-            runCatching { settingsStore.ensureContainerConfigSynced() }
             runCatching { deviceBridgeServer.start() }
-            runCatching { rootAuthManager.probeEnvironment(settingsStore.current().customSuBinaryPath) }
-            runtimeSessionCoordinator.refreshApiKeyMaskSync()
+            runCatching { settingsStore.ensureContainerConfigSynced() }
             environmentCoordinator.initializeOnStartup(setupRequired = initialSetupRequired)
+        }
+        appScope.launch(Dispatchers.IO) {
+            runtimeSessionCoordinator.refreshApiKeyMaskSync()
+        }
+        appScope.launch(Dispatchers.IO) {
+            runCatching { rootAuthManager.probeEnvironment(settingsStore.current().customSuBinaryPath) }
         }
     }
 }

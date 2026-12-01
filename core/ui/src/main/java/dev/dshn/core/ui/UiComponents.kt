@@ -186,41 +186,52 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
     val chevron = remember { PathParser().parsePathString(CHEVRON_PATH).toPath() }
     val cursor = remember { PathParser().parsePathString(CURSOR_PATH).toPath() }
     val spark = remember { PathParser().parsePathString(SPARK_PATH).toPath() }
+    val clip = remember {
+        Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    left = 18f, top = 18f, right = 90f, bottom = 90f,
+                    cornerRadius = CornerRadius(20f, 20f)
+                )
+            )
+        }
+    }
+    val bgBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(DshnBrandGradientStart, DshnBrandGradientEnd),
+            start = Offset(18f, 18f),
+            end = Offset(90f, 90f)
+        )
+    }
+    val glowBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+            center = Offset(32f, 24f),
+            radius = 70f
+        )
+    }
+    val chevronStroke = remember {
+        Stroke(width = 4.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val chevronColor = Color(0xFF3A50E6)
     Canvas(modifier = modifier.size(size)) {
         val unit = this.size.minDimension / 72f
         scale(scale = unit, pivot = Offset.Zero) {
             translate(left = -18f, top = -18f) {
-                val clip = Path().apply {
-                    addRoundRect(
-                        androidx.compose.ui.geometry.RoundRect(
-                            left = 18f, top = 18f, right = 90f, bottom = 90f,
-                            cornerRadius = CornerRadius(20f, 20f)
-                        )
-                    )
-                }
                 clipPath(clip) {
                     drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(DshnBrandGradientStart, DshnBrandGradientEnd),
-                            start = Offset(18f, 18f),
-                            end = Offset(90f, 90f)
-                        ),
+                        brush = bgBrush,
                         topLeft = Offset(18f, 18f),
                         size = Size(72f, 72f)
                     )
                     drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                            center = Offset(32f, 24f),
-                            radius = 70f
-                        ),
+                        brush = glowBrush,
                         topLeft = Offset(18f, 18f),
                         size = Size(72f, 72f)
                     )
                     drawPath(bubble, Color.White)
-                    val stroke = Stroke(width = 4.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    drawPath(chevron, Color(0xFF3A50E6), style = stroke)
-                    drawPath(cursor, Color(0xFF3A50E6), style = stroke)
+                    drawPath(chevron, chevronColor, style = chevronStroke)
+                    drawPath(cursor, chevronColor, style = chevronStroke)
                     drawPath(spark, Color.White)
                 }
             }
