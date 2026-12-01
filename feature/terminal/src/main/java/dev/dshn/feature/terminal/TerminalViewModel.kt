@@ -13,10 +13,15 @@ import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.TerminalPtySession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class TerminalShellMode { CONTAINER_UBUNTU, HOST_ROOT_SU }
 
@@ -31,31 +36,37 @@ class TerminalViewModel(
 ) : ViewModel() {
 
     private val terminalBuffer = AnsiTerminalBuffer()
+    private val renderDirty = AtomicBoolean(false)
+    private val lastFlushMs = AtomicLong(0L)
+    private var flushJob: Job? = null
 
     private val _terminalMode = MutableStateFlow(TerminalShellMode.CONTAINER_UBUNTU)
     val terminalMode: StateFlow<TerminalShellMode> = _terminalMode.asStateFlow()
 
-    private val _terminalOutput = MutableStateFlow("")
-    val terminalOutput: StateFlow<String> = _terminalOutput.asStateFlow()
+    private val _terminalLines = MutableStateFlow<List<String>>(emptyList())
+    val terminalLines: StateFlow<List<String>> = _terminalLines.asStateFlow()
+
+    private val _terminalOutputVersion = MutableStateFlow(0L)
+    val terminalOutputVersion: StateFlow<Long> = _terminalOutputVersion.asStateFlow()
 
     val terminalRunning: StateFlow<Boolean> = terminalPty.running
     val hostRootTerminalRunning: StateFlow<Boolean> = hostRootShell.running
     val rootAuthState: StateFlow<RootAuthState> = rootAuthManager.state
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             terminalPty.output.collect { chunk ->
                 if (_terminalMode.value == TerminalShellMode.CONTAINER_UBUNTU) {
                     terminalBuffer.append(chunk)
-                    _terminalOutput.value = terminalBuffer.renderText()
+                    scheduleRenderFlush()
                 }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             hostRootShell.output.collect { chunk ->
                 if (_terminalMode.value == TerminalShellMode.HOST_ROOT_SU) {
                     terminalBuffer.append(chunk)
-                    _terminalOutput.value = terminalBuffer.renderText()
+                    scheduleRenderFlush()
                 }
             }
         }
@@ -68,6 +79,38 @@ class TerminalViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * Coalesces high-frequency PTY output bursts off the Main thread (~20ms frame pacing) while
+     * keeping interactive single-keystroke echo instant (0ms delay when idle > 20ms).
+     */
+    private fun scheduleRenderFlush() {
+        val now = System.nanoTime() / 1_000_000L
+        val elapsed = now - lastFlushMs.get()
+        if (elapsed >= RENDER_FLUSH_INTERVAL_MS && flushJob?.isActive != true) {
+            renderDirty.set(false)
+            lastFlushMs.set(now)
+            emitSnapshot()
+            return
+        }
+        renderDirty.set(true)
+        if (flushJob?.isActive == true) return
+        flushJob = viewModelScope.launch(Dispatchers.Default) {
+            val waitMs = (RENDER_FLUSH_INTERVAL_MS - elapsed).coerceIn(4L, RENDER_FLUSH_INTERVAL_MS)
+            delay(waitMs)
+            while (renderDirty.getAndSet(false)) {
+                lastFlushMs.set(System.nanoTime() / 1_000_000L)
+                emitSnapshot()
+                delay(RENDER_FLUSH_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun emitSnapshot() {
+        val lines = terminalBuffer.renderLines()
+        _terminalLines.value = lines
+        _terminalOutputVersion.value = _terminalOutputVersion.value + 1L
     }
 
     fun setTerminalMode(mode: TerminalShellMode) {
@@ -133,16 +176,25 @@ class TerminalViewModel(
     }
 
     fun clearTerminal() {
+        flushJob?.cancel()
+        flushJob = null
+        renderDirty.set(false)
         terminalBuffer.clear()
-        _terminalOutput.value = ""
+        _terminalLines.value = emptyList()
+        _terminalOutputVersion.value = _terminalOutputVersion.value + 1L
     }
 
     override fun onCleared() {
         super.onCleared()
+        flushJob?.cancel()
         // Activity-scoped ViewModel: stop interactive container PTY and uid=0 host root shell
         // when MainActivity actually finishes so a root shell never lingers in the background.
         terminalPty.stop()
         hostRootShell.stop()
+    }
+
+    companion object {
+        private const val RENDER_FLUSH_INTERVAL_MS = 20L
     }
 
     class Factory(

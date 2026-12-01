@@ -3,6 +3,8 @@ package dev.dshn.app.bridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,7 +23,7 @@ class HostRootShellSession(
     private val scope: CoroutineScope
 ) {
     private var proc: Process? = null
-    private var stdin: OutputStream? = null
+    private var writer: OrderedHostShellWriter? = null
     private var stdoutJob: Job? = null
     private var stderrJob: Job? = null
 
@@ -45,7 +47,8 @@ class HostRootShellSession(
         stop()
         val p = rootAuthManager.startInteractiveRootShell(ttlMinutes)
         proc = p
-        stdin = p.outputStream
+        val myWriter = OrderedHostShellWriter(p.outputStream, scope)
+        writer = myWriter
         _running.value = true
         _output.tryEmit("\u001B[31m[DSHN HOST ROOT SHELL (uid=0)]\u001B[0m Connected via su.\r\n")
 
@@ -64,6 +67,10 @@ class HostRootShellSession(
                 }
             } catch (_: Exception) {
             } finally {
+                // Close writer when the root shell exits naturally so its consumer coroutine and stdin FD never leak.
+                myWriter.close()
+                if (writer === myWriter) writer = null
+                if (proc === p) proc = null
                 _running.value = false
                 _output.tryEmit("\r\n\u001B[33m[host root shell exited]\u001B[0m\r\n")
             }
@@ -91,19 +98,15 @@ class HostRootShellSession(
 
     fun writeInput(text: String, echo: Boolean = true) {
         if (!_running.value) return
-        val out = stdin ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                synchronized(out) {
-                    if (echo) {
-                        val echoed = formatLocalEcho(text)
-                        if (echoed.isNotEmpty()) _output.tryEmit(echoed)
-                    }
-                    out.write(text.toByteArray(Charsets.UTF_8))
-                    out.flush()
-                }
-            }
+        val w = writer ?: return
+        // Echo is emitted synchronously (call order == emit order); the actual byte write is
+        // queued on the ordered writer below so concurrent/fast calls can never have their
+        // writes to the shell's stdin interleaved out of order.
+        if (echo) {
+            val echoed = formatLocalEcho(text)
+            if (echoed.isNotEmpty()) _output.tryEmit(echoed)
         }
+        w.send(text)
     }
 
     fun stop() {
@@ -111,17 +114,23 @@ class HostRootShellSession(
         stdoutJob = null
         stderrJob?.cancel()
         stderrJob = null
-        stdin?.let { out ->
-            runCatching {
-                out.write("exit\n".toByteArray(Charsets.UTF_8))
-                out.flush()
-                out.close()
-            }
-        }
-        stdin = null
-        runCatching { proc?.destroyForcibly() }
+        val prevWriter = writer
+        writer = null
+        val prevProc = proc
         proc = null
         _running.value = false
+        // Route exit through the ordered writer and give su a brief window on Dispatchers.IO to
+        // exit cleanly before destroyForcibly(), never blocking the caller (main) thread.
+        prevWriter?.let { w ->
+            w.send("exit\n")
+            w.close()
+        }
+        if (prevProc != null) {
+            scope.launch(Dispatchers.IO) {
+                if (prevWriter != null) delay(120L)
+                runCatching { prevProc.destroyForcibly() }
+            }
+        }
     }
 
     companion object {
@@ -156,5 +165,49 @@ class HostRootShellSession(
             }
             else -> normalizeLfToCrLf(text).first
         }
+    }
+}
+
+/**
+ * Serializes writes to the root shell process's stdin [OutputStream] through a single
+ * long-lived consumer coroutine (backed by an unlimited [Channel]) so concurrent producers -
+ * fast typing, a pasted/batched command string, several [HostRootShellSession.writeInput]
+ * calls queued in quick succession - can never have their writes interleaved out of order by
+ * the `Dispatchers.IO` thread pool picking up independently-launched coroutines in an
+ * unspecified order.
+ */
+internal class OrderedHostShellWriter(
+    private val outputStream: OutputStream,
+    scope: CoroutineScope
+) {
+    private val channel = Channel<ByteArray>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (bytes in channel) {
+                    runCatching {
+                        synchronized(outputStream) {
+                            outputStream.write(bytes)
+                            outputStream.flush()
+                        }
+                    }
+                }
+            } finally {
+                runCatching { outputStream.close() }
+            }
+        }
+    }
+
+    fun send(bytes: ByteArray) {
+        channel.trySend(bytes)
+    }
+
+    fun send(text: String) = send(text.toByteArray(Charsets.UTF_8))
+
+    /** Stops accepting new writes; already-queued writes still drain (in order) and the
+     * underlying stream is closed once draining finishes - never blocks the caller. */
+    fun close() {
+        channel.close()
     }
 }

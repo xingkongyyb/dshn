@@ -22,6 +22,11 @@ object DshnNativeCore {
         fun onError(message: String)
     }
 
+    data class NativePtyHandle(
+        val masterFd: Int,
+        val childPid: Int
+    )
+
     val isAvailable: Boolean = runCatching {
         val explicitDir = System.getProperty("dshn.native.lib.dir")?.trim().orEmpty()
         if (explicitDir.isNotEmpty()) {
@@ -112,6 +117,32 @@ object DshnNativeCore {
         outHash
     )
 
+    /**
+     * Spawns a child process directly on a POSIX `/dev/ptmx` + `/dev/pts/N` pseudoterminal
+     * without launching an intermediate Node.js `node-pty` runner.
+     */
+    fun ptyOpen(
+        argv: Array<String>,
+        envp: Array<String>,
+        cols: Int,
+        rows: Int
+    ): NativePtyHandle {
+        val pair = nativePtyOpen(argv, envp, cols, rows)
+        if (pair == null || pair.size < 2 || pair[0] < 0 || pair[1] <= 0) {
+            throw java.io.IOException("nativePtyOpen returned invalid handle")
+        }
+        return NativePtyHandle(masterFd = pair[0], childPid = pair[1])
+    }
+
+    fun ptyResize(masterFd: Int, cols: Int, rows: Int): Boolean =
+        isAvailable && runCatching { nativePtyResize(masterFd, cols, rows) }.getOrDefault(false)
+
+    fun ptyKill(childPid: Int, signal: Int): Boolean =
+        isAvailable && runCatching { nativePtyKill(childPid, signal) }.getOrDefault(false)
+
+    fun ptyWaitPid(childPid: Int): Int =
+        if (isAvailable) runCatching { nativePtyWaitPid(childPid) }.getOrDefault(-1) else -1
+
     @JvmStatic
     private external fun nativeEngineInfo(): String
 
@@ -150,4 +181,21 @@ object DshnNativeCore {
         previousHash: Long,
         outHash: LongArray
     ): ByteArray?
+
+    @JvmStatic
+    private external fun nativePtyOpen(
+        argv: Array<String>,
+        envp: Array<String>,
+        cols: Int,
+        rows: Int
+    ): IntArray?
+
+    @JvmStatic
+    private external fun nativePtyResize(masterFd: Int, cols: Int, rows: Int): Boolean
+
+    @JvmStatic
+    private external fun nativePtyKill(childPid: Int, signal: Int): Boolean
+
+    @JvmStatic
+    private external fun nativePtyWaitPid(childPid: Int): Int
 }

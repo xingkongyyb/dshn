@@ -160,6 +160,26 @@ class ContainerLauncher(private val context: Context) {
         }
     }
 
+    fun prepareDirectExecSpec(
+        guestExe: String,
+        vararg args: String,
+        cwd: String = "/root",
+        permissionMode: String = "workspace-write",
+        extraWorkspaceBind: String? = null,
+        extraEnv: Map<String, String> = emptyMap()
+    ): Pair<List<String>, Map<String, String>> {
+        ensureDirs()
+        val cmd = command(guestExe, args.toList(), cwd = cwd, extraWorkspaceBind = extraWorkspaceBind)
+        val mergedEnv = LinkedHashMap<String, String>(System.getenv())
+        mergedEnv.putAll(
+            environment(
+                permissionMode = permissionMode,
+                extraEnv = extraEnv
+            )
+        )
+        return cmd to mergedEnv
+    }
+
     fun start(
         guestExe: String,
         vararg args: String,

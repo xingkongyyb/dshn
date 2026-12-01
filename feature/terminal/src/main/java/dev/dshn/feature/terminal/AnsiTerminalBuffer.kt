@@ -9,7 +9,7 @@ class AnsiTerminalBuffer(
     private val rows: Int = 28,
     private val maxScrollback: Int = 400
 ) {
-    private val scrollback = ArrayDeque<CharArray>()
+    private val scrollback = ArrayDeque<String>()
     private var screen = Array(rows) { CharArray(cols) { ' ' } }
     private var curRow = 0
     private var curCol = 0
@@ -82,9 +82,12 @@ class AnsiTerminalBuffer(
             curRow += 1
         } else {
             if (scrollback.size >= maxScrollback) scrollback.removeFirst()
-            scrollback.addLast(screen[0])
+            // Trim and freeze the scrolled-off row once so subsequent renders never re-allocate it.
+            val recycled = screen[0]
+            scrollback.addLast(trimRightToString(recycled))
             for (r in 0 until rows - 1) screen[r] = screen[r + 1]
-            screen[rows - 1] = CharArray(cols) { ' ' }
+            recycled.fill(' ')
+            screen[rows - 1] = recycled
         }
     }
 
@@ -140,19 +143,30 @@ class AnsiTerminalBuffer(
     }
 
     @Synchronized
-    fun renderText(): String {
-        val sb = StringBuilder()
-        for (line in scrollback) {
-            sb.appendLine(String(line).trimEnd())
-        }
+    fun renderLines(): List<String> {
         val lastNonBlank = (rows - 1 downTo 0).firstOrNull { r ->
             screen[r].any { it != ' ' }
         } ?: curRow
         val endRow = maxOf(lastNonBlank, curRow)
-        for (r in 0..endRow) {
-            sb.append(String(screen[r]).trimEnd())
-            if (r < endRow) sb.append('\n')
+        if (scrollback.isEmpty() && endRow == 0 && screen[0].all { it == ' ' }) {
+            return emptyList()
         }
-        return sb.toString()
+        val out = ArrayList<String>(scrollback.size + endRow + 1)
+        out.addAll(scrollback)
+        for (r in 0..endRow) {
+            out.add(trimRightToString(screen[r]))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun renderText(): String = renderLines().joinToString("\n")
+
+    private fun trimRightToString(row: CharArray): String {
+        var end = row.size
+        while (end > 0 && row[end - 1] == ' ') {
+            end -= 1
+        }
+        return if (end == 0) "" else String(row, 0, end)
     }
 }
