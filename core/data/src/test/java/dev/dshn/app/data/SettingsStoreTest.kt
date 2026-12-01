@@ -149,4 +149,17 @@ class SettingsStoreTest {
         assertFalse(store.current().autoReadAloud)
         assertEquals(AsrMode.AUTO, store.current().asrMode)
     }
+
+    @Test
+    fun credentialRevisionIncrementsWhenApiKeyChanges() {
+        val filesDir = tmp.newFolder("files-cred-rev")
+        val store = SettingsStore(filesDir, xorCipher)
+        val r0 = store.credentialRevision.value
+        store.setApiKey("sk-first-key")
+        val r1 = store.credentialRevision.value
+        store.setApiKey("sk-second-key")
+        val r2 = store.credentialRevision.value
+        assertEquals(true, r1 > r0)
+        assertEquals(true, r2 > r1)
+    }
 }

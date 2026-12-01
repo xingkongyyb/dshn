@@ -158,6 +158,10 @@ class SettingsStore(
     private val _hasAnyModelCredential = MutableStateFlow(computeHasAnyModelCredential())
     val hasAnyModelCredential: StateFlow<Boolean> = _hasAnyModelCredential.asStateFlow()
 
+    /** Monotonically bumped on any official API key / DeepSeek account / third-party credential change. */
+    private val _credentialRevision = MutableStateFlow(0L)
+    val credentialRevision: StateFlow<Long> = _credentialRevision.asStateFlow()
+
     fun current(): AppSettings = _settings.value
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings {
@@ -291,7 +295,8 @@ class SettingsStore(
         val keys = loadThirdPartyApiKeys()
         val active = DshContainerConfigSync.activeThirdPartyProviders(_settings.value.thirdPartyProviders, keys)
         val first = active.firstOrNull() ?: return null
-        val key = keys[first.id]?.trim().takeIf { !it.isNullOrEmpty() } ?: return null
+        val key = DshContainerConfigSync.effectiveThirdPartyApiKey(first, keys)
+        if (key.isEmpty()) return null
         val model = first.enabledModels().firstOrNull() ?: return null
         return Triple(first, key, model)
     }
@@ -305,6 +310,7 @@ class SettingsStore(
     private fun refreshCredentialStates() {
         _hasConfiguredThirdPartyProvider.value = computeHasConfiguredThirdParty()
         _hasAnyModelCredential.value = computeHasAnyModelCredential()
+        _credentialRevision.value = _credentialRevision.value + 1L
     }
 
     private fun computeHasConfiguredThirdParty(): Boolean {

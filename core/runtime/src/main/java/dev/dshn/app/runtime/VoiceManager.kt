@@ -17,7 +17,9 @@ import android.speech.tts.UtteranceProgressListener
 import dev.dshn.app.data.AsrMode
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.data.isLoopbackBaseUrl
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
+import dev.dshn.app.data.openConnectionRespectingLoopback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +43,7 @@ import java.net.URL
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class VoiceUiState(
     val recording: Boolean = false,
@@ -86,8 +89,12 @@ class VoiceManager(
     private val _state = MutableStateFlow(VoiceUiState().seededFrom(settingsStore.current()))
     val state: StateFlow<VoiceUiState> = _state.asStateFlow()
 
-    /** Set once an AUTO-mode cloud ASR failure has routed this app session to the system recognizer. */
-    private val autoDegradedToSystem = AtomicBoolean(false)
+    /**
+     * Credential revision at which an AUTO-mode cloud ASR failure degraded this session to the
+     * system recognizer (`-1` when not degraded). Updating any credential in [SettingsStore] bumps
+     * [SettingsStore.credentialRevision], automatically re-enabling cloud ASR without app restart.
+     */
+    private val autoDegradedAtCredentialRevision = AtomicLong(-1L)
 
     private val recordingActive = AtomicBoolean(false)
     private var recordJob: Job? = null
@@ -96,6 +103,13 @@ class VoiceManager(
 
     private var systemRecognizer: SpeechRecognizer? = null
     private var systemRecognizerCallback: ((String) -> Unit)? = null
+    private var systemDictationTimerJob: Job? = null
+    private var systemDictationWatchdogJob: Job? = null
+    private val systemRecognizerSawCallback = AtomicBoolean(false)
+    private var systemDictationSessionId = 0L
+
+    private fun isAutoDegradedForCurrentCredentials(): Boolean =
+        autoDegradedAtCredentialRevision.get() == settingsStore.credentialRevision.value
 
     private var speakJob: Job? = null
     @Volatile private var activeAudioTrack: AudioTrack? = null
@@ -122,7 +136,7 @@ class VoiceManager(
      * clears the AUTO-mode session degrade flag, so the user gets a fresh cloud attempt next time.
      */
     fun setAsrMode(mode: AsrMode) {
-        autoDegradedToSystem.set(false)
+        autoDegradedAtCredentialRevision.set(-1L)
         _state.value = _state.value.copy(asrMode = mode, cloudAsrFailed = false)
         settingsStore.update { it.copy(asrMode = mode) }
     }
@@ -137,7 +151,7 @@ class VoiceManager(
         val hasCredential = settingsStore.hasApiKey.value || settingsStore.hasDeepSeekAccount.value
         return resolveAsrEngine(
             mode = _state.value.asrMode,
-            degradedToSystem = autoDegradedToSystem.get(),
+            degradedToSystem = isAutoDegradedForCurrentCredentials(),
             runtimeUsable = runtimeUsable,
             hasCredential = hasCredential
         )
@@ -148,11 +162,49 @@ class VoiceManager(
      * to stop listening (it then finishes and delivers `onResults` normally), instead of the dead
      * no-op that calling [stopRecordingAndTranscribe] produces for a system session (that function only
      * acts on the raw-AudioRecord [recordingActive] flag, which a system dictation session never sets).
-     * Returns false when there is no active system recognizer to stop.
+     * Schedules a short completion watchdog because some OEM RecognitionService stubs silently drop
+     * `stopListening()` without ever firing `onResults` or `onError`.
      */
     fun finishSystemDictation(): Boolean {
         val recognizer = systemRecognizer ?: return false
-        return runCatching { recognizer.stopListening() }.isSuccess
+        val expectedSessionId = systemDictationSessionId
+        systemDictationTimerJob?.cancel()
+        systemDictationTimerJob = null
+        _state.value = _state.value.copy(recording = false, transcribing = true, amplitude = 0f)
+        val stopped = runCatching { recognizer.stopListening() }.isSuccess
+        if (!stopped) {
+            stopSystemRecognizer()
+            _state.value = _state.value.copy(recording = false, transcribing = false)
+            return false
+        }
+        systemDictationWatchdogJob?.cancel()
+        systemDictationWatchdogJob = scope.launch(Dispatchers.Main) {
+            delay(SYSTEM_ASR_FINISH_TIMEOUT_MS)
+            if (expectedSessionId == systemDictationSessionId &&
+                _state.value.transcribing &&
+                _state.value.activeEngine == AsrEngine.SYSTEM
+            ) {
+                val hadSignal = systemRecognizerSawCallback.get()
+                stopSystemRecognizer()
+                val msgZh = if (hadSignal) {
+                    "系统语音识别未返回结果，请重试或改用云端/键盘语音输入"
+                } else {
+                    "本机系统语音识别服务未响应（部分 ROM 未内置兼容的 Android 语音识别服务），请改用云端语音或键盘自带语音输入"
+                }
+                val msgEn = if (hadSignal) {
+                    "System speech recognizer did not return a result; retry or use cloud/keyboard voice input"
+                } else {
+                    "System speech recognition service did not respond on this device; use cloud voice or keyboard dictation"
+                }
+                _state.value = _state.value.copy(
+                    recording = false,
+                    transcribing = false,
+                    error = if (statusBannerBus.isZh()) msgZh else msgEn
+                )
+                statusBannerBus.showLocalized(msgZh, msgEn)
+            }
+        }
+        return true
     }
 
     fun clearError() {
@@ -297,9 +349,10 @@ class VoiceManager(
                     val rawMsg = err.message ?: "语音识别失败"
                     val friendly = friendlyAsrErrorMessage(rawMsg, statusBannerBus.isZh())
                     val wasCloudAttempt = _state.value.activeEngine == AsrEngine.CLOUD
+                    val currentRev = settingsStore.credentialRevision.value
                     val autoDegradeNow = wasCloudAttempt &&
                         _state.value.asrMode == AsrMode.AUTO &&
-                        autoDegradedToSystem.compareAndSet(false, true)
+                        autoDegradedAtCredentialRevision.getAndSet(currentRev) != currentRev
                     _state.value = _state.value.copy(
                         transcribing = false,
                         error = friendly,
@@ -333,41 +386,80 @@ class VoiceManager(
             }
             stopSpeaking()
             stopSystemRecognizer()
+            val mySessionId = ++systemDictationSessionId
+            systemRecognizerSawCallback.set(false)
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
             systemRecognizer = recognizer
             systemRecognizerCallback = onTranscript
+            val startedAtMs = System.currentTimeMillis()
             _state.value = _state.value.copy(
                 recording = true,
                 transcribing = false,
+                amplitude = 0f,
                 durationMs = 0L,
                 error = null,
                 activeEngine = AsrEngine.SYSTEM,
                 cloudAsrFailed = false
             )
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    systemRecognizerSawCallback.set(true)
+                }
+                override fun onBeginningOfSpeech() {
+                    systemRecognizerSawCallback.set(true)
+                }
                 override fun onRmsChanged(rmsdB: Float) {
+                    systemRecognizerSawCallback.set(true)
                     val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                     _state.value = _state.value.copy(amplitude = norm)
                 }
-                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onBufferReceived(buffer: ByteArray?) {
+                    systemRecognizerSawCallback.set(true)
+                }
                 override fun onEndOfSpeech() {
-                    _state.value = _state.value.copy(recording = false, transcribing = true)
+                    systemRecognizerSawCallback.set(true)
+                    systemDictationTimerJob?.cancel()
+                    systemDictationTimerJob = null
+                    _state.value = _state.value.copy(recording = false, transcribing = true, amplitude = 0f)
                 }
                 override fun onError(error: Int) {
+                    systemRecognizerSawCallback.set(true)
                     stopSystemRecognizer()
-                    _state.value = _state.value.copy(recording = false, transcribing = false)
+                    val msg = friendlySystemSpeechErrorMessage(error, statusBannerBus.isZh())
+                    _state.value = _state.value.copy(
+                        recording = false,
+                        transcribing = false,
+                        amplitude = 0f,
+                        error = msg
+                    )
+                    if (msg != null) {
+                        statusBannerBus.showLocalized(
+                            friendlySystemSpeechErrorMessage(error, isZh = true) ?: msg,
+                            friendlySystemSpeechErrorMessage(error, isZh = false) ?: msg
+                        )
+                    }
                 }
                 override fun onResults(results: Bundle?) {
+                    systemRecognizerSawCallback.set(true)
                     val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = list?.firstOrNull()?.trim().orEmpty()
                     val cb = systemRecognizerCallback
                     stopSystemRecognizer()
-                    _state.value = _state.value.copy(recording = false, transcribing = false, lastEngine = "Android STT")
-                    if (text.isNotEmpty()) cb?.invoke(text)
+                    _state.value = _state.value.copy(
+                        recording = false,
+                        transcribing = false,
+                        amplitude = 0f,
+                        lastEngine = "Android STT"
+                    )
+                    if (text.isNotEmpty()) {
+                        cb?.invoke(text)
+                    } else {
+                        statusBannerBus.showLocalized("未识别到语音内容", "No speech detected")
+                    }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    systemRecognizerSawCallback.set(true)
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -376,10 +468,47 @@ class VoiceManager(
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
             recognizer.startListening(intent)
+
+            // Live elapsed timer so the recording bar ticks instead of staying frozen at 00:00.
+            systemDictationTimerJob = scope.launch(Dispatchers.Main) {
+                while (isActive && mySessionId == systemDictationSessionId && _state.value.recording) {
+                    delay(200L)
+                    if (mySessionId == systemDictationSessionId && _state.value.recording) {
+                        _state.value = _state.value.copy(durationMs = System.currentTimeMillis() - startedAtMs)
+                    }
+                }
+            }
+
+            // Readiness watchdog: some OEM RecognitionService stubs (e.g. wakeup-only services on
+            // Chinese ROMs without GMS) bind silently and never open the mic or invoke any callback.
+            systemDictationWatchdogJob = scope.launch(Dispatchers.Main) {
+                delay(SYSTEM_ASR_READY_TIMEOUT_MS)
+                if (mySessionId == systemDictationSessionId &&
+                    !systemRecognizerSawCallback.get() &&
+                    _state.value.recording &&
+                    _state.value.activeEngine == AsrEngine.SYSTEM
+                ) {
+                    stopSystemRecognizer()
+                    val msgZh = "本机系统语音识别服务未响应（部分 ROM 未内置兼容的 Android 语音识别服务），请改用云端语音或键盘自带语音输入"
+                    val msgEn = "System speech recognition service did not respond on this device; use cloud voice or keyboard dictation"
+                    _state.value = _state.value.copy(
+                        recording = false,
+                        transcribing = false,
+                        amplitude = 0f,
+                        error = if (statusBannerBus.isZh()) msgZh else msgEn
+                    )
+                    statusBannerBus.showLocalized(msgZh, msgEn)
+                }
+            }
         }
     }
 
     private fun stopSystemRecognizer() {
+        systemDictationSessionId++
+        systemDictationTimerJob?.cancel()
+        systemDictationTimerJob = null
+        systemDictationWatchdogJob?.cancel()
+        systemDictationWatchdogJob = null
         runCatching {
             systemRecognizer?.stopListening()
             systemRecognizer?.destroy()
@@ -420,7 +549,7 @@ class VoiceManager(
 
         // 2. Fallback to active third-party OpenAI-compatible `/audio/transcriptions` (Whisper)
         val activeTp = settingsStore.current().thirdPartyProviders.firstOrNull { p ->
-            p.enabled && !settingsStore.getThirdPartyApiKey(p.id).isNullOrBlank()
+            p.enabled && (!settingsStore.getThirdPartyApiKey(p.id).isNullOrBlank() || isLoopbackBaseUrl(p.baseUrl))
         }
         if (activeTp != null) {
             val key = settingsStore.getThirdPartyApiKey(activeTp.id).orEmpty()
@@ -449,12 +578,14 @@ class VoiceManager(
             write(wavBytes)
             write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
         }.toByteArray()
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val conn = openConnectionRespectingLoopback(URL(endpoint)).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 15_000
             readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+            if (apiKey.trim().isNotEmpty()) {
+                setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+            }
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
         try {
@@ -641,5 +772,7 @@ class VoiceManager(
 
     companion object {
         private const val MAX_RECORDING_MS = 60_000L
+        private const val SYSTEM_ASR_READY_TIMEOUT_MS = 4_000L
+        private const val SYSTEM_ASR_FINISH_TIMEOUT_MS = 4_000L
     }
 }

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import dev.dshn.app.data.ModelCapabilityCatalog
 import dev.dshn.app.data.ThirdPartyModelEntry
 import dev.dshn.app.data.ThirdPartyProviderConfig
+import dev.dshn.app.data.isLoopbackBaseUrl
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
@@ -325,16 +326,17 @@ private fun ThirdPartyProviderCard(
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     val hasKey = !keyMask.isNullOrBlank()
+    val canConnect = hasKey || isLoopbackBaseUrl(provider.baseUrl)
     val enabledModelsCount = provider.enabledModels().size
     val statusTone = when {
         !provider.enabled -> PillTone.NEUTRAL
-        !hasKey -> PillTone.WARNING
+        !canConnect -> PillTone.WARNING
         enabledModelsCount > 0 -> PillTone.SUCCESS
         else -> PillTone.INFO
     }
     val statusText = when {
         !provider.enabled -> tr("已停用", "Disabled")
-        !hasKey -> tr("未设 Key", "No key")
+        !canConnect -> tr("未设 Key", "No key")
         enabledModelsCount > 0 -> tr("已启用 $enabledModelsCount 个模型", "$enabledModelsCount model(s)")
         provider.models.isNotEmpty() -> tr("请勾选模型", "Pick models")
         else -> tr("待拉取模型", "Fetch models")
@@ -415,7 +417,7 @@ private fun ThirdPartyProviderCard(
                     Text(if (editing) tr("收起配置", "Done") else tr("编辑接口/Key", "Edit"))
                 }
                 OutlinedButton(
-                    enabled = hasKey,
+                    enabled = canConnect,
                     onClick = { onTestModel(null) }
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -607,7 +609,7 @@ private fun ThirdPartyProviderCard(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                if (hasKey) {
+                                if (canConnect) {
                                     IconButton(
                                         onClick = { onTestModel(model.id) },
                                         modifier = Modifier.size(32.dp)
@@ -689,7 +691,7 @@ private fun ThirdPartyProviderCard(
                 }
             }
 
-            if (enabledModelsCount > 0 && hasKey && provider.enabled) {
+            if (enabledModelsCount > 0 && canConnect && provider.enabled) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End

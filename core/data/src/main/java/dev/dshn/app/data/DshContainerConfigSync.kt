@@ -28,6 +28,21 @@ object DshContainerConfigSync {
 
     const val RECORD_ACCOUNT_DEFAULT = "deepseek-account-platform/default"
     const val RECORD_ACCOUNT_DEVICE = "deepseek-account-platform/device"
+    const val LOOPBACK_PLACEHOLDER_API_KEY = "dshn-local"
+
+    /**
+     * Resolves the credential passed to DSH `llm-pi-ai` / Fast-Chat for a third-party provider.
+     * Local loopback providers (e.g. `127.0.0.1` / `localhost` / `[::1]`) are allowed to operate
+     * without a user-supplied API key by falling back to [LOOPBACK_PLACEHOLDER_API_KEY].
+     */
+    fun effectiveThirdPartyApiKey(
+        provider: ThirdPartyProviderConfig,
+        apiKeys: Map<String, String>
+    ): String {
+        val explicit = apiKeys[provider.id]?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        return if (isLoopbackBaseUrl(provider.baseUrl)) LOOPBACK_PLACEHOLDER_API_KEY else ""
+    }
 
     fun activeThirdPartyProviders(
         providers: List<ThirdPartyProviderConfig>,
@@ -35,7 +50,7 @@ object DshContainerConfigSync {
     ): List<ThirdPartyProviderConfig> = providers.filter { p ->
         p.enabled &&
             normalizeOpenAiBaseUrl(p.baseUrl).isNotBlank() &&
-            !apiKeys[p.id].isNullOrBlank() &&
+            effectiveThirdPartyApiKey(p, apiKeys).isNotEmpty() &&
             p.enabledModels().isNotEmpty()
     }
 
@@ -54,6 +69,13 @@ object DshContainerConfigSync {
             val trimmed = key.trim()
             if (trimmed.isNotEmpty() && (knownProviderIds.isEmpty() || providerId in knownProviderIds)) {
                 refs[thirdPartyApiKeyEnvRef(providerId)] = trimmed
+            }
+        }
+        // Keyless local loopback providers still need an env ref so DSH llm-pi-ai passes credential checks.
+        for (p in providers.sortedBy { it.id }) {
+            val refKey = thirdPartyApiKeyEnvRef(p.id)
+            if (refKey !in refs && p.enabled && isLoopbackBaseUrl(p.baseUrl)) {
+                refs[refKey] = LOOPBACK_PLACEHOLDER_API_KEY
             }
         }
 
@@ -95,14 +117,6 @@ object DshContainerConfigSync {
     }
 
     /**
-     * Picks the startup `(provider, model)` route for `acp`:
-     * - Official DeepSeek API Key -> `deepseek-official` / `deepseek-flash` (real vision-capable catalog ID;
-     *   upstream `dsh-acp-app` defaults to `deepseek-v4-flash` which fails `supportsAcpImagePrompts`).
-     * - DeepSeek Account signed in -> `deepseek-account` / `deepseek-flash`.
-     * - Third-party providers only -> prefer the first enabled model with `supportsImage == true`
-     *   so `dsh-acp` advertises `promptCapabilities.image = true`, else first enabled model.
-     */
-    /**
      * Model-level `compat` switches that DSH 0.2.3's llm-pi-ai accepts for `api: "openai-completions"`
      * (the "offer" entries of its COMPLETIONS_COMPAT_GATE). A model-level switch outside this set makes
      * DSH mark that model invalid (INVALID_CONFIG): ACP then advertises imagePrompt=false and session/new
@@ -116,6 +130,14 @@ object DshContainerConfigSync {
         "vllmPriority", "supportsStrictMode", "cacheControlFormat", "supportsLongCacheRetention"
     )
 
+    /**
+     * Resolves the default `acp` route written into `dshn-providers.patch.yml`:
+     * - Official API key -> `deepseek` / `deepseek-flash` (vision-capable in DSH 0.2.3, whereas
+     *   upstream `dsh-acp-app` defaults to `deepseek-v4-flash` which fails `supportsAcpImagePrompts`).
+     * - DeepSeek Account signed in -> `deepseek-account` / `deepseek-flash`.
+     * - Third-party providers only -> prefer the first enabled model with `supportsImage == true`
+     *   so `dsh-acp` advertises `promptCapabilities.image = true`, else first enabled model.
+     */
     internal fun resolveAcpDefaultRoute(
         activeThirdParty: List<ThirdPartyProviderConfig>,
         hasOfficialApiKey: Boolean,
@@ -319,7 +341,7 @@ object DshContainerConfigSync {
     ): Map<String, String> {
         val out = linkedMapOf<String, String>()
         for (p in activeThirdPartyProviders(providers, thirdPartyApiKeys)) {
-            val key = thirdPartyApiKeys[p.id]?.trim().orEmpty()
+            val key = effectiveThirdPartyApiKey(p, thirdPartyApiKeys)
             if (key.isNotEmpty()) {
                 out[thirdPartyApiKeyEnvRef(p.id)] = key
             }

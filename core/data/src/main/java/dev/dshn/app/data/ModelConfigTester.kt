@@ -24,6 +24,7 @@ import java.net.URL
 import java.util.Base64
 import java.util.zip.CRC32
 import java.util.zip.Deflater
+import javax.net.ssl.SSLException
 
 enum class ModelCheckStatus {
     PASS,
@@ -86,7 +87,8 @@ object ModelConfigTester {
         val status: Int,
         val body: String,
         val latencyMs: Long,
-        val transportError: String? = null
+        val transportError: String? = null,
+        val sslFailure: Boolean = false
     )
 
     suspend fun testOpenAiCompatibleModel(
@@ -118,7 +120,8 @@ object ModelConfigTester {
             )
             return@withContext ModelConfigTestReport(targetLabel, normalizedBase, modelId, checks, System.currentTimeMillis() - startAll)
         }
-        if (trimmedKey.isBlank()) {
+        val isLoopback = isLoopbackBaseUrl(normalizedBase)
+        if (trimmedKey.isBlank() && !isLoopback) {
             checks += ModelTestCheckItem(
                 id = "config",
                 titleZh = "凭据校验",
@@ -141,9 +144,19 @@ object ModelConfigTester {
             return@withContext ModelConfigTestReport(targetLabel, normalizedBase, modelId, checks, System.currentTimeMillis() - startAll)
         }
 
-        // 1. Connectivity & /models catalog probe
-        val modelsUrl = "$normalizedBase/models"
-        val modelsRes = httpGet(modelsUrl, trimmedKey)
+        // 1. Connectivity & /models catalog probe (auto-fallback https -> http on loopback TLS failure)
+        var effectiveBase = normalizedBase
+        var modelsRes = httpGet("$effectiveBase/models", trimmedKey)
+        if (modelsRes.sslFailure) {
+            val fallbackBase = loopbackHttpFallbackUrl(effectiveBase)
+            if (fallbackBase != null) {
+                val retryRes = httpGet("$fallbackBase/models", trimmedKey)
+                if (retryRes.transportError == null) {
+                    effectiveBase = fallbackBase
+                    modelsRes = retryRes
+                }
+            }
+        }
         when {
             modelsRes.transportError != null -> {
                 checks += ModelTestCheckItem(
@@ -212,8 +225,8 @@ object ModelConfigTester {
         }
 
         // 2. Basic Chat Completion + maxTokensField detection
-        val chatUrl = "$normalizedBase/chat/completions"
-        var maxTokField = ModelCapabilityCatalog.effectiveMaxTokensField(model, normalizedBase)
+        val chatUrl = "$effectiveBase/chat/completions"
+        var maxTokField = ModelCapabilityCatalog.effectiveMaxTokensField(model, effectiveBase)
         var suggestedMaxTokensField: String? = null
         var suggestedStrictMode: Boolean? = null
         var suggestedTools: Boolean? = null
@@ -485,7 +498,7 @@ object ModelConfigTester {
                 else "Audio disabled (enable Audio to test)"
             )
         } else if (isDeepSeekOfficial) {
-            val ttsUrl = "${normalizedBase.removeSuffix("/v1")}/v1/tools/tts"
+            val ttsUrl = "${effectiveBase.removeSuffix("/v1")}/v1/tools/tts"
             val ttsBody = buildJsonObject {
                 put("text", "你好")
                 put("voice_id", "stella")
@@ -601,7 +614,7 @@ object ModelConfigTester {
 
         ModelConfigTestReport(
             targetLabel = targetLabel,
-            baseUrl = normalizedBase,
+            baseUrl = effectiveBase,
             modelId = modelId,
             checks = checks,
             totalLatencyMs = System.currentTimeMillis() - startAll,
@@ -700,13 +713,15 @@ object ModelConfigTester {
     private fun httpGet(urlStr: String, apiKey: String): HttpOutcome {
         val t0 = System.currentTimeMillis()
         return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            val conn = openConnectionRespectingLoopback(URL(urlStr)).apply {
                 requestMethod = "GET"
                 connectTimeout = 12_000
                 readTimeout = 15_000
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (apiKey.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
                 setRequestProperty("User-Agent", "DSHN/1.0")
             }
             try {
@@ -718,7 +733,13 @@ object ModelConfigTester {
                 conn.disconnect()
             }
         } catch (t: Throwable) {
-            HttpOutcome(0, "", System.currentTimeMillis() - t0, t.message ?: t::class.java.simpleName)
+            HttpOutcome(
+                0,
+                "",
+                System.currentTimeMillis() - t0,
+                t.message ?: t::class.java.simpleName,
+                sslFailure = t.isSslFailure()
+            )
         }
     }
 
@@ -730,7 +751,7 @@ object ModelConfigTester {
     ): HttpOutcome {
         val t0 = System.currentTimeMillis()
         return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            val conn = openConnectionRespectingLoopback(URL(urlStr)).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 15_000
@@ -738,7 +759,9 @@ object ModelConfigTester {
                 instanceFollowRedirects = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", if (binaryExpected) "*/*" else "application/json")
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (apiKey.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
                 setRequestProperty("User-Agent", "DSHN/1.0")
             }
             try {
@@ -757,7 +780,13 @@ object ModelConfigTester {
                 conn.disconnect()
             }
         } catch (t: Throwable) {
-            HttpOutcome(0, "", System.currentTimeMillis() - t0, t.message ?: t::class.java.simpleName)
+            HttpOutcome(
+                0,
+                "",
+                System.currentTimeMillis() - t0,
+                t.message ?: t::class.java.simpleName,
+                sslFailure = t.isSslFailure()
+            )
         }
     }
 

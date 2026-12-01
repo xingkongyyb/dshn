@@ -287,18 +287,23 @@ class SettingsViewModel(
         )
 
         viewModelScope.launch(Dispatchers.IO) {
-            val res = ThirdPartyModelFetcher.fetchModels(effectiveUrl, effectiveKey)
+            val res = ThirdPartyModelFetcher.fetchModelsWithResolvedBaseUrl(effectiveUrl, effectiveKey)
             res.fold(
-                onSuccess = { fetched ->
+                onSuccess = { (fetched, resolvedBaseUrl) ->
                     val currentProvider = settingsStore.current().thirdPartyProviders
                         .firstOrNull { it.id == providerId } ?: return@fold
                     val merged = ThirdPartyModelFetcher.mergeFetchedModels(currentProvider.models, fetched)
                     val enabledCount = merged.count { it.enabled }
+                    val baseUrlAdjusted = resolvedBaseUrl.isNotBlank() && resolvedBaseUrl != currentProvider.baseUrl
                     settingsStore.update { cur ->
                         cur.copy(
                             thirdPartyProviders = cur.thirdPartyProviders.map { p ->
                                 if (p.id == providerId) {
-                                    p.copy(models = merged, lastFetchedAtMs = System.currentTimeMillis())
+                                    p.copy(
+                                        baseUrl = if (baseUrlAdjusted) resolvedBaseUrl else p.baseUrl,
+                                        models = merged,
+                                        lastFetchedAtMs = System.currentTimeMillis()
+                                    )
                                 } else {
                                     p
                                 }
@@ -566,7 +571,7 @@ class SettingsViewModel(
                             supportsAudio = cur.testAudio
                         )
                     )
-                ModelConfigTester.testOpenAiCompatibleModel(
+                val testReport = ModelConfigTester.testOpenAiCompatibleModel(
                     targetLabel = provider?.displayName ?: cur.targetLabel,
                     baseUrl = provider?.baseUrl.orEmpty(),
                     apiKey = key,
@@ -576,6 +581,26 @@ class SettingsViewModel(
                     testAudio = cur.testAudio,
                     isDeepSeekOfficial = false
                 )
+                // If a loopback https:// provider handshook over http:// during test, persist the
+                // resolved http:// URL so DSH inside the container uses it too.
+                if (provider != null &&
+                    testReport.baseUrl.isNotBlank() &&
+                    testReport.baseUrl != provider.baseUrl &&
+                    testReport.baseUrl.startsWith("http://")
+                ) {
+                    settingsStore.update { s ->
+                        s.copy(
+                            thirdPartyProviders = s.thirdPartyProviders.map { p ->
+                                if (p.id == provider.id) p.copy(baseUrl = testReport.baseUrl) else p
+                            }
+                        )
+                    }
+                    runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+                        triggerRestartHintIfRunning = true,
+                        autoStartIfStopped = false
+                    )
+                }
+                testReport
             }
             _modelTestState.value = _modelTestState.value.copy(running = false, report = report)
         }
@@ -749,41 +774,48 @@ class SettingsViewModel(
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            statusBannerBus.showLocalized(
-                "正在从 Git 仓库拉取插件包（无需容器内 git）…",
-                "Downloading plugin from Git repository…"
-            )
-            val staged = GitPluginImporter.stageFromGitSpec(
-                rootfs = environmentCoordinator.rootfsDir,
-                rawUrl = url,
-                ref = ref,
-                subdir = subdir,
-                accessToken = accessToken
-            )
-            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
-            staged.fold(
-                onSuccess = { item ->
-                    pluginImportInFlight.set(false)
-                    runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
-                        viewModelScope.launch(Dispatchers.IO) {
-                            if (!ok) {
-                                LocalPluginImporter.deleteStagedArtifact(item)
+            var handedOffToInstall = false
+            try {
+                statusBannerBus.showLocalized(
+                    "正在从 Git 仓库拉取插件包（无需容器内 git）…",
+                    "Downloading plugin from Git repository…"
+                )
+                val staged = GitPluginImporter.stageFromGitSpec(
+                    rootfs = environmentCoordinator.rootfsDir,
+                    rawUrl = url,
+                    ref = ref,
+                    subdir = subdir,
+                    accessToken = accessToken
+                )
+                _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                staged.fold(
+                    onSuccess = { item ->
+                        handedOffToInstall = true
+                        runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                            pluginImportInFlight.set(false)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                if (!ok) {
+                                    LocalPluginImporter.deleteStagedArtifact(item)
+                                }
+                                _localPluginStagingBytes.value =
+                                    LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
                             }
-                            _localPluginStagingBytes.value =
-                                LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                            onCompleted(ok)
                         }
-                        onCompleted(ok)
+                    },
+                    onFailure = { err ->
+                        statusBannerBus.showLocalized(
+                            "Git 插件导入失败：${err.message}",
+                            "Git plugin import failed: ${err.message}"
+                        )
+                        onCompleted(false)
                     }
-                },
-                onFailure = { err ->
+                )
+            } finally {
+                if (!handedOffToInstall) {
                     pluginImportInFlight.set(false)
-                    statusBannerBus.showLocalized(
-                        "Git 插件导入失败：${err.message}",
-                        "Git plugin import failed: ${err.message}"
-                    )
-                    onCompleted(false)
                 }
-            )
+            }
         }
     }
 
@@ -800,38 +832,45 @@ class SettingsViewModel(
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            statusBannerBus.showLocalized(
-                "正在导入本地插件包…",
-                "Importing local plugin package…"
-            )
-            val staged = LocalPluginImporter.stageLocalPluginUri(
-                context = context.applicationContext,
-                rootfs = environmentCoordinator.rootfsDir,
-                uri = uri
-            )
-            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
-            staged.fold(
-                onSuccess = { item ->
-                    pluginImportInFlight.set(false)
-                    runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
-                        viewModelScope.launch(Dispatchers.IO) {
-                            if (!ok) {
-                                // Failed installs leave no pnpm reference; remove staged files immediately.
-                                LocalPluginImporter.deleteStagedArtifact(item)
+            var handedOffToInstall = false
+            try {
+                statusBannerBus.showLocalized(
+                    "正在导入本地插件包…",
+                    "Importing local plugin package…"
+                )
+                val staged = LocalPluginImporter.stageLocalPluginUri(
+                    context = context.applicationContext,
+                    rootfs = environmentCoordinator.rootfsDir,
+                    uri = uri
+                )
+                _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                staged.fold(
+                    onSuccess = { item ->
+                        handedOffToInstall = true
+                        runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                            pluginImportInFlight.set(false)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                if (!ok) {
+                                    // Failed installs leave no pnpm reference; remove staged files immediately.
+                                    LocalPluginImporter.deleteStagedArtifact(item)
+                                }
+                                _localPluginStagingBytes.value =
+                                    LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
                             }
-                            _localPluginStagingBytes.value =
-                                LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
                         }
+                    },
+                    onFailure = { err ->
+                        statusBannerBus.showLocalized(
+                            "本地插件导入失败：${err.message}",
+                            "Local plugin import failed: ${err.message}"
+                        )
                     }
-                },
-                onFailure = { err ->
+                )
+            } finally {
+                if (!handedOffToInstall) {
                     pluginImportInFlight.set(false)
-                    statusBannerBus.showLocalized(
-                        "本地插件导入失败：${err.message}",
-                        "Local plugin import failed: ${err.message}"
-                    )
                 }
-            )
+            }
         }
     }
 
