@@ -31,4 +31,18 @@ class AnsiTerminalBufferTest {
         val lines = buf.renderText().lines().filter { it.isNotEmpty() }
         assertEquals(listOf("# date", "line1", "line2", "line3"), lines)
     }
+
+    @Test
+    fun renderLinesPreservesScrollbackAndRecyclesRows() {
+        val buf = AnsiTerminalBuffer(cols = 32, rows = 3, maxScrollback = 4)
+        for (i in 1..10) {
+            buf.append("row-$i\r\n")
+        }
+        val lines = buf.renderLines()
+        // Max scrollback (4) + visible screen rows (up to 3)
+        assertTrue(lines.size in 5..7)
+        assertTrue(lines.contains("row-10"))
+        assertTrue(lines.none { it.endsWith(" ") })
+        assertEquals(lines.joinToString("\n"), buf.renderText())
+    }
 }
