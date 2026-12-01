@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -46,7 +47,8 @@ class HostRootShellSession(
         stop()
         val p = rootAuthManager.startInteractiveRootShell(ttlMinutes)
         proc = p
-        writer = OrderedHostShellWriter(p.outputStream, scope)
+        val myWriter = OrderedHostShellWriter(p.outputStream, scope)
+        writer = myWriter
         _running.value = true
         _output.tryEmit("\u001B[31m[DSHN HOST ROOT SHELL (uid=0)]\u001B[0m Connected via su.\r\n")
 
@@ -65,6 +67,10 @@ class HostRootShellSession(
                 }
             } catch (_: Exception) {
             } finally {
+                // Close writer when the root shell exits naturally so its consumer coroutine and stdin FD never leak.
+                myWriter.close()
+                if (writer === myWriter) writer = null
+                if (proc === p) proc = null
                 _running.value = false
                 _output.tryEmit("\r\n\u001B[33m[host root shell exited]\u001B[0m\r\n")
             }
@@ -108,17 +114,23 @@ class HostRootShellSession(
         stdoutJob = null
         stderrJob?.cancel()
         stderrJob = null
-        // Route the exit command through the ordered writer and let it drain (and close the
-        // stream) asynchronously on Dispatchers.IO - this call must never block the caller
-        // (main) thread, unlike the previous direct out.write()/flush() here.
-        writer?.let { w ->
+        val prevWriter = writer
+        writer = null
+        val prevProc = proc
+        proc = null
+        _running.value = false
+        // Route exit through the ordered writer and give su a brief window on Dispatchers.IO to
+        // exit cleanly before destroyForcibly(), never blocking the caller (main) thread.
+        prevWriter?.let { w ->
             w.send("exit\n")
             w.close()
         }
-        writer = null
-        runCatching { proc?.destroyForcibly() }
-        proc = null
-        _running.value = false
+        if (prevProc != null) {
+            scope.launch(Dispatchers.IO) {
+                if (prevWriter != null) delay(120L)
+                runCatching { prevProc.destroyForcibly() }
+            }
+        }
     }
 
     companion object {

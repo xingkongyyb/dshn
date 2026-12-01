@@ -1343,12 +1343,14 @@ class RuntimeSessionCoordinator(
     }
 
     fun setPluginEnabled(name: String, enabled: Boolean) {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, name)) return
         scope.launch {
-            _pluginsBusyName.value = name
             _pluginsError.value = null
-            val res = runCatching { runtimeController.setPluginEnabledFromBridge(name, enabled) }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { runtimeController.setPluginEnabledFromBridge(name, enabled) }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     if (act.restartRequired) {
@@ -1384,7 +1386,7 @@ class RuntimeSessionCoordinator(
 
     fun installPlugin(spec: String, onCompleted: (Boolean) -> Unit = {}) {
         val trimmed = spec.trim()
-        if (trimmed.isEmpty() || _pluginsBusyName.value != null) {
+        if (trimmed.isEmpty() || !_pluginsBusyName.compareAndSet(null, "__install__")) {
             // Busy-guard early return must still resolve the caller's callback: SettingsViewModel's
             // import flows only clean up staged plugin artifacts inside onCompleted, so swallowing
             // it here would leak staged files under /root/.dsh/local-plugins/ on a double-submit.
@@ -1392,10 +1394,12 @@ class RuntimeSessionCoordinator(
             return
         }
         scope.launch {
-            _pluginsBusyName.value = "__install__"
             _pluginsError.value = null
-            val completedOk = installPluginWithAutoPnpmChain(trimmed)
-            _pluginsBusyName.value = null
+            val completedOk = try {
+                installPluginWithAutoPnpmChain(trimmed)
+            } finally {
+                _pluginsBusyName.value = null
+            }
             onCompleted(completedOk)
         }
     }
@@ -1438,6 +1442,8 @@ class RuntimeSessionCoordinator(
             banner(msg)
             return false
         }
+        // Refresh plugin snapshot right away so pnpmAvailable flips true even if the retry fails.
+        refreshPlugins()
 
         val retryRes = runCatching { runtimeController.installPluginFromBridge(trimmed, enabled = true) }
         val retryErr = retryRes.exceptionOrNull()
@@ -1482,12 +1488,14 @@ class RuntimeSessionCoordinator(
     }
 
     fun removePlugin(name: String) {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, name)) return
         scope.launch {
-            _pluginsBusyName.value = name
             _pluginsError.value = null
-            val res = runCatching { runtimeController.removePluginFromBridge(name) }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { runtimeController.removePluginFromBridge(name) }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     if (act.restartRequired) {
@@ -1519,13 +1527,15 @@ class RuntimeSessionCoordinator(
     private suspend fun installPnpmCore(): PluginActionResult = runtimeController.installPnpmFromBridge()
 
     fun installPnpm() {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, "__pnpm__")) return
         scope.launch {
-            _pluginsBusyName.value = "__pnpm__"
             _pluginsError.value = null
             banner(t("正在容器内安装 pnpm，请稍候…", "Installing pnpm inside container…"))
-            val res = runCatching { installPnpmCore() }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { installPnpmCore() }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     banner(t("pnpm 安装完成，现在可以安装按需/第三方插件", "pnpm installed. You can now install plugins."))
@@ -1590,14 +1600,15 @@ class RuntimeSessionCoordinator(
     fun sendPromptOrCommand(
         input: String,
         images: List<UiImageAttachment> = emptyList(),
-        appendUserBubble: Boolean = true
+        appendUserBubble: Boolean = true,
+        hasContainerFiles: Boolean = false
     ): Boolean {
         val trimmed = input.trim()
         if ((trimmed.isEmpty() && images.isEmpty()) || _streaming.value || _activeSessionReadOnly.value) return false
 
         val hasFastChatApiKey = settingsStore.hasApiKey.value ||
             settingsStore.firstReadyThirdPartyFastChatConfig() != null
-        if (images.isEmpty() && shouldUseFastChatFallback(
+        if (images.isEmpty() && !hasContainerFiles && shouldUseFastChatFallback(
                 runtimeState = runtimeStatus.value.state,
                 hasEverAttachedAcpSession = hasEverAttachedAcpSession,
                 sessionAttached = _sessionAttached.value,

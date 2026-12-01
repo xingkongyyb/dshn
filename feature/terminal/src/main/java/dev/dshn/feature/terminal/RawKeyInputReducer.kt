@@ -7,55 +7,153 @@ package dev.dshn.feature.terminal
  */
 internal data class RawKeyStep(val bytesToSend: String?, val resetField: Boolean)
 
+/**
+ * Rolling state for the terminal's live-key input field.
+ *
+ * On real Android devices, Compose pushes `TextFieldValue` resets back to the IME's
+ * `InputConnection` asynchronously on the next frame (~16ms). Resetting the field to `" "` on
+ * every keystroke therefore races rapid typing or `adb shell input text` bursts: the next key
+ * arrives appended to the un-reset buffer (`" e"` -> `" ec"`), causing stateless reducers to
+ * re-send `"e"` (`echo` -> `eechho`). Keeping the committed prefix in [committedText] during a
+ * burst and diffing against it eliminates the reset race completely; the UI only resets back to
+ * [RAW_KEY_SENTINEL] once the user pauses (storing the old buffer briefly in [preResetText] so an
+ * in-flight keystroke racing that idle reset still diffs cleanly).
+ */
+internal data class RawKeyState(
+    val committedText: String = RAW_KEY_SENTINEL,
+    val hadComposition: Boolean = false,
+    val preResetText: String? = null
+) {
+    /** Resets the buffer to the one-space sentinel while keeping [preResetText] for in-flight IME events. */
+    fun resetToSentinel(): RawKeyState = RawKeyState(
+        committedText = RAW_KEY_SENTINEL,
+        hadComposition = false,
+        preResetText = committedText.takeIf { it != RAW_KEY_SENTINEL }
+    )
+}
+
+internal data class RawKeyTransition(
+    val bytesToSend: String?,
+    val resetField: Boolean,
+    val nextState: RawKeyState
+)
+
 /** The live-mode raw-key field always starts/resets to a single space so there is always a
  * leading character the IME can delete/compose around. */
 internal const val RAW_KEY_SENTINEL = " "
 
 /**
- * Pure reducer for the terminal's "live" (raw key) input field.
+ * Stateful pure reducer for the terminal's "live" (raw key) input field.
  *
- * The underlying `OutlinedTextField` is kept pinned to a one-space sentinel value so every
- * keystroke shows up as an edit the reducer can diff. This function decides, from the field's
- * *new* text and whether the IME is still mid-composition, what bytes (if any) should be sent to
- * the PTY and whether the field should be snapped back to the sentinel.
- *
- * - While [hasActiveComposition] is true (e.g. a pinyin romanization preview or an in-progress
- *   autocorrect candidate) nothing is sent and the field is left alone, so the composing preview
- *   renders normally instead of being flushed/reset mid-composition.
- * - An empty [newText] means the sentinel itself got deleted (backspace with nothing typed yet)
- *   -> send a single DEL (0x7F). Exception: if the previous event was still composing
- *   ([previousHadComposition]), the IME dropped an aborted composition together with the sentinel;
- *   nothing of it was ever sent, so only the field is reset (no DEL that would eat a real character).
- * - Just the sentinel with no composition (nothing typed, or the cursor was moved) sends nothing but
- *   re-pins the field, so the cursor can never sit in front of the sentinel and push it behind the
- *   next typed character.
- * - [newText] starting with the sentinel is the normal case: everything after the leading space
- *   is newly committed text (possibly more than one character for a paste, an ADB-injected
- *   batch, or an IME auto-correct replacement) and is sent as ONE write, not one write per
- *   character, so a single ordered PTY write call sees the whole committed chunk and the
- *   PTY-side display cannot interleave it with another in-flight write. `\n` is translated to
- *   `\r` as the PTY expects.
- * - If the sentinel itself was replaced/eaten (e.g. select-all-then-type, or some keyboards'
- *   autocorrect rewriting the whole field instead of appending after it) the whole new text is
- *   sent as a fallback - this is a rare edge case and could in principle still include a stray
- *   leading non-space character from some keyboards, but is otherwise the best available signal.
+ * - While [hasActiveComposition] is true (e.g. pinyin preview), nothing is sent and [RawKeyState.committedText]
+ *   stays untouched so the IME can edit freely.
+ * - Deleting the whole field to `""` sends DELs (except when an aborted composition dropped the
+ *   sentinel) and resets back to [RAW_KEY_SENTINEL] so further backspaces still have a character.
+ * - Normal edits starting with [RAW_KEY_SENTINEL] diff against [RawKeyState.committedText] via
+ *   longest common prefix — sending only newly deleted/added characters without resetting the
+ *   field mid-burst, so Android's async `InputConnection` never re-emits already-sent characters.
+ * - If the sentinel itself was replaced/eaten, diffs the replaced text, sends it once, and snaps
+ *   the field back to [RAW_KEY_SENTINEL].
+ */
+internal fun reduceRawKeyEvent(
+    state: RawKeyState,
+    newText: String,
+    hasActiveComposition: Boolean
+): RawKeyTransition {
+    if (hasActiveComposition) {
+        return RawKeyTransition(
+            bytesToSend = null,
+            resetField = false,
+            nextState = state.copy(hadComposition = true)
+        )
+    }
+
+    if (newText.isEmpty()) {
+        val bytes = if (state.hadComposition) {
+            null
+        } else {
+            "\u007F".repeat(state.committedText.length.coerceAtLeast(1))
+        }
+        return RawKeyTransition(
+            bytesToSend = bytes,
+            resetField = true,
+            nextState = RawKeyState()
+        )
+    }
+
+    val baseline = if (
+        state.committedText == RAW_KEY_SENTINEL &&
+        state.preResetText != null &&
+        newText.length >= state.preResetText.length &&
+        newText.startsWith(state.preResetText)
+    ) {
+        state.preResetText
+    } else {
+        state.committedText
+    }
+
+    val minLen = minOf(baseline.length, newText.length)
+    var lcp = 0
+    while (lcp < minLen && baseline[lcp] == newText[lcp]) {
+        lcp++
+    }
+
+    // The leading sentinel space in `baseline` was never emitted to the PTY, so losing it does not
+    // represent a user backspace over real terminal content.
+    val sentinelFloor = if (baseline.startsWith(RAW_KEY_SENTINEL)) 1 else 0
+    val deletes = (baseline.length - maxOf(lcp, sentinelFloor)).coerceAtLeast(0)
+    val added = newText.substring(lcp).replace("\n", "\r")
+    val payload = buildString {
+        repeat(deletes) { append('\u007F') }
+        append(added)
+    }.ifEmpty { null }
+
+    // If the field is just the sentinel, re-pin the selection behind it so cursor cannot drift to 0.
+    if (newText == RAW_KEY_SENTINEL) {
+        return RawKeyTransition(
+            bytesToSend = payload,
+            resetField = true,
+            nextState = RawKeyState()
+        )
+    }
+
+    // If the IME ate/replaced the leading sentinel, snap back to sentinel after emitting.
+    if (!newText.startsWith(RAW_KEY_SENTINEL)) {
+        return RawKeyTransition(
+            bytesToSend = payload,
+            resetField = true,
+            nextState = RawKeyState(
+                committedText = RAW_KEY_SENTINEL,
+                hadComposition = false,
+                preResetText = newText
+            )
+        )
+    }
+
+    return RawKeyTransition(
+        bytesToSend = payload,
+        resetField = false,
+        nextState = RawKeyState(
+            committedText = newText,
+            hadComposition = false,
+            preResetText = null
+        )
+    )
+}
+
+/**
+ * Single-step convenience wrapper kept for stateless callers/tests (assumes field starts at
+ * [RAW_KEY_SENTINEL] and reports whether a reset would occur if single-stepped).
  */
 internal fun reduceRawKeyChange(
     newText: String,
     hasActiveComposition: Boolean,
     previousHadComposition: Boolean = false
 ): RawKeyStep {
-    if (hasActiveComposition) return RawKeyStep(bytesToSend = null, resetField = false)
-    if (newText.isEmpty()) {
-        return RawKeyStep(bytesToSend = if (previousHadComposition) null else "\u007F", resetField = true)
-    }
-    if (newText.startsWith(RAW_KEY_SENTINEL)) {
-        val added = newText.substring(1)
-        return if (added.isEmpty()) {
-            RawKeyStep(bytesToSend = null, resetField = true)
-        } else {
-            RawKeyStep(bytesToSend = added.replace("\n", "\r"), resetField = true)
-        }
-    }
-    return RawKeyStep(bytesToSend = newText.replace("\n", "\r"), resetField = true)
+    val t = reduceRawKeyEvent(
+        state = RawKeyState(committedText = RAW_KEY_SENTINEL, hadComposition = previousHadComposition),
+        newText = newText,
+        hasActiveComposition = hasActiveComposition
+    )
+    return RawKeyStep(bytesToSend = t.bytesToSend, resetField = t.resetField || t.bytesToSend != null)
 }

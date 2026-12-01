@@ -36,7 +36,7 @@ object ContainerUploads {
      */
     fun sanitizeFileName(raw: String, maxLength: Int = MAX_NAME_LENGTH): String {
         val cleaned = raw.trim().replace(Regex("[/\\\\\\x00-\\x1F]"), "_").trim('_', ' ')
-        val name = cleaned.ifBlank { "file" }
+        val name = if (cleaned.isBlank() || cleaned.all { it == '.' }) "file" else cleaned
         val dot = name.lastIndexOf('.')
         val hasExt = dot > 0 && dot < name.length - 1 && (name.length - dot - 1) <= 12
         val base = if (hasExt) name.substring(0, dot) else name
@@ -44,7 +44,7 @@ object ContainerUploads {
         val maxBase = (maxLength - ext.length).coerceAtLeast(1)
         val truncatedBase = if (base.length > maxBase) base.take(maxBase) else base
         val result = (truncatedBase.ifBlank { "file" }) + ext
-        return result
+        return if (result == "." || result == ".." || result.all { it == '.' }) "file" else result
     }
 
     /** De-duplicates [name] against files already present ([existing]), using " (2)", " (3)", ... suffixes. */
@@ -86,10 +86,15 @@ object ContainerUploads {
     }
 
     /** The localized block appended to the outgoing prompt when there are pending uploads, else `""`. */
-    fun promptBlock(uploads: List<UiPendingUpload>): String {
+    fun promptBlock(uploads: List<UiPendingUpload>, isZh: Boolean = true): String {
         if (uploads.isEmpty()) return ""
-        val lines = uploads.joinToString("\n") { "- ${it.containerPath}（${formatSize(it.sizeBytes)}）" }
-        return "附件（已复制到容器）：\n$lines"
+        return if (isZh) {
+            val lines = uploads.joinToString("\n") { "- ${it.containerPath}（${formatSize(it.sizeBytes)}）" }
+            "附件（已复制到容器）：\n$lines"
+        } else {
+            val lines = uploads.joinToString("\n") { "- ${it.containerPath} (${formatSize(it.sizeBytes)})" }
+            "Attachments (copied to container):\n$lines"
+        }
     }
 
     /**
@@ -105,17 +110,23 @@ object ContainerUploads {
         workspaceBindHostDir: File?,
         existingNames: Set<String>
     ): Result<UiPendingUpload> = withContext(Dispatchers.IO) {
+        var createdFile: File? = null
         runCatching {
             val resolver = context.contentResolver
             val rawName = resolveName(context, uri) ?: "file"
-            val finalName = dedupeName(sanitizeFileName(rawName), existingNames)
             val normalizedDir = containerDir.trimEnd('/')
+            val hostDir = containerPathToHost(normalizedDir, rootfsDir, workspaceBindHostDir)
+            hostDir.mkdirs()
+            // Merge on-disk names with draft names so a later turn never silently overwrites
+            // a previously uploaded file of the same name.
+            val diskNames = hostDir.list()?.toSet().orEmpty()
+            val finalName = dedupeName(sanitizeFileName(rawName), existingNames + diskNames)
             val containerPath = "$normalizedDir/$finalName"
             val hostFile = containerPathToHost(containerPath, rootfsDir, workspaceBindHostDir)
-            hostFile.parentFile?.mkdirs()
             var total = 0L
             val input = resolver.openInputStream(uri) ?: error("无法打开文件")
             input.use { inStream ->
+                createdFile = hostFile
                 hostFile.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
@@ -136,13 +147,9 @@ object ContainerUploads {
                 containerPath = containerPath
             )
         }.onFailure {
-            // Best-effort cleanup of a partially written file so a failed/oversized copy does not
-            // leave garbage behind in the uploads directory.
+            // Only delete a file we actually started writing; never touch pre-existing files on disk.
             runCatching {
-                val finalName = dedupeName(sanitizeFileName(resolveName(context, uri) ?: "file"), existingNames)
-                containerPathToHost("${containerDir.trimEnd('/')}/$finalName", rootfsDir, workspaceBindHostDir)
-                    .takeIf { it.exists() }
-                    ?.delete()
+                createdFile?.takeIf { it.isFile }?.delete()
             }
         }
     }

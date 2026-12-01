@@ -14,6 +14,10 @@ class ContainerUploadsTest {
         assertEquals("a_b.txt", ContainerUploads.sanitizeFileName("a\u0000b.txt"))
         assertEquals("report.pdf", ContainerUploads.sanitizeFileName("report.pdf"))
         assertEquals("file", ContainerUploads.sanitizeFileName("   "))
+        assertEquals("file", ContainerUploads.sanitizeFileName("."))
+        assertEquals("file", ContainerUploads.sanitizeFileName(".."))
+        assertEquals("file", ContainerUploads.sanitizeFileName("/../"))
+        assertEquals("file", ContainerUploads.sanitizeFileName("..."))
     }
 
     @Test
@@ -81,6 +85,13 @@ class ContainerUploadsTest {
                 "- /root/uploads/x.pdf（1.2 MB）\n" +
                 "- /root/uploads/y.txt（512 B）",
             block
+        )
+        val enBlock = ContainerUploads.promptBlock(uploads, isZh = false)
+        assertEquals(
+            "Attachments (copied to container):\n" +
+                "- /root/uploads/x.pdf (1.2 MB)\n" +
+                "- /root/uploads/y.txt (512 B)",
+            enBlock
         )
     }
 }

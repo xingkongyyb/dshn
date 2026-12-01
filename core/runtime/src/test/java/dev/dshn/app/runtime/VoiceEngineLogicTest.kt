@@ -100,4 +100,22 @@ class VoiceEngineLogicTest {
         assertEquals(true, seeded.autoReadAloud)
         assertEquals(AsrMode.SYSTEM, seeded.asrMode)
     }
+
+    @Test
+    fun friendlyAsrErrorMessageDoesNotMisclassifySubstringsContaining550() {
+        val timeout = friendlyAsrErrorMessage("request timed out after 15500ms", isZh = true)
+        assertEquals(true, timeout.contains("超时"))
+        val auth = friendlyAsrErrorMessage("HTTP 401 unauthorized (request_id=req_55099)", isZh = true)
+        assertEquals(true, auth.contains("被拒绝"))
+        val bare550 = friendlyAsrErrorMessage("HTTP 550", isZh = true)
+        assertEquals(true, bare550.contains("连接被中断"))
+    }
+
+    @Test
+    fun friendlySystemSpeechErrorMessageHandlesKnownCodesAndIgnoresClientCancel() {
+        assertEquals(null, friendlySystemSpeechErrorMessage(5, isZh = true))
+        assertEquals(true, friendlySystemSpeechErrorMessage(7, isZh = true)!!.contains("未识别"))
+        assertEquals(true, friendlySystemSpeechErrorMessage(2, isZh = false)!!.contains("network"))
+        assertEquals(true, friendlySystemSpeechErrorMessage(9, isZh = true)!!.contains("权限"))
+    }
 }

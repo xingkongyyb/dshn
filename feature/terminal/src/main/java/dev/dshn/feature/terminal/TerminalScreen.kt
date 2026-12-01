@@ -61,6 +61,7 @@ import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
+import kotlinx.coroutines.delay
 
 @Composable
 fun TerminalScreen(
@@ -80,9 +81,26 @@ fun TerminalScreen(
     var ctrlSticky by remember { mutableStateOf(false) }
     var rawKeys by remember(terminalMode) { mutableStateOf(terminalMode == TerminalShellMode.CONTAINER_UBUNTU) }
     var lineDraft by remember { mutableStateOf("") }
-    var lastRawField by remember { mutableStateOf(TextFieldValue(" ", selection = TextRange(1))) }
-    var rawFieldComposing by remember { mutableStateOf(false) }
+    var lastRawField by remember { mutableStateOf(TextFieldValue(RAW_KEY_SENTINEL, selection = TextRange(1))) }
+    var rawKeyState by remember { mutableStateOf(RawKeyState()) }
     val vScroll = rememberScrollState()
+
+    // Reset the rolling live-mode buffer cleanly back to the one-space sentinel once typing pauses,
+    // without racing Android's async InputConnection during rapid keystrokes or ADB batch injection.
+    LaunchedEffect(rawKeyState.committedText, rawKeyState.hadComposition, running, rawKeys) {
+        if (!running || !rawKeys) {
+            rawKeyState = RawKeyState()
+            lastRawField = TextFieldValue(RAW_KEY_SENTINEL, selection = TextRange(1), composition = null)
+            return@LaunchedEffect
+        }
+        if (!rawKeyState.hadComposition && rawKeyState.committedText != RAW_KEY_SENTINEL) {
+            delay(400L)
+            if (!rawKeyState.hadComposition && rawKeyState.committedText != RAW_KEY_SENTINEL) {
+                rawKeyState = rawKeyState.resetToSentinel()
+                lastRawField = TextFieldValue(RAW_KEY_SENTINEL, selection = TextRange(1), composition = null)
+            }
+        }
+    }
 
     LaunchedEffect(output.length) {
         vScroll.scrollTo(vScroll.maxValue)
@@ -237,23 +255,21 @@ fun TerminalScreen(
                         value = lastRawField,
                         onValueChange = { next ->
                             if (!running) {
-                                lastRawField = TextFieldValue(" ", selection = TextRange(1))
-                                rawFieldComposing = false
+                                lastRawField = TextFieldValue(RAW_KEY_SENTINEL, selection = TextRange(1))
+                                rawKeyState = RawKeyState()
                                 return@OutlinedTextField
                             }
                             val composing = next.composition != null
-                            val step = reduceRawKeyChange(
-                                next.text,
-                                hasActiveComposition = composing,
-                                previousHadComposition = rawFieldComposing
+                            val transition = reduceRawKeyEvent(
+                                state = rawKeyState,
+                                newText = next.text,
+                                hasActiveComposition = composing
                             )
-                            rawFieldComposing = composing
-                            step.bytesToSend?.let { sendKey(it) }
-                            lastRawField = if (step.resetField) {
-                                TextFieldValue(" ", selection = TextRange(1), composition = null)
+                            rawKeyState = transition.nextState
+                            transition.bytesToSend?.let { sendKey(it) }
+                            lastRawField = if (transition.resetField) {
+                                TextFieldValue(RAW_KEY_SENTINEL, selection = TextRange(1), composition = null)
                             } else {
-                                // Still composing (e.g. pinyin candidate preview): show it like a
-                                // normal text field instead of fighting the IME.
                                 next
                             }
                         },

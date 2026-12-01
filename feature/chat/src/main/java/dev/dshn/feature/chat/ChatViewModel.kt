@@ -199,8 +199,31 @@ class ChatViewModel(
         }
     }
 
-    fun clearPendingFiles() {
+    fun clearPendingFiles(deleteStaged: Boolean = false) {
+        val toDelete = if (deleteStaged) _pendingFiles.value else emptyList()
         _pendingFiles.value = emptyList()
+        if (toDelete.isNotEmpty()) {
+            val rootfsDir = environmentCoordinator.rootfsDir
+            val workspaceBind = workspaceBindHostDir()
+            viewModelScope.launch(Dispatchers.IO) {
+                for (item in toDelete) {
+                    runCatching {
+                        ContainerUploads.containerPathToHost(item.containerPath, rootfsDir, workspaceBind).delete()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Clears pending image/file attachments when switching between two distinct chats so files
+     * copied into one session's `cwd/uploads` (or images drafted for another chat) never leak into
+     * a different session. Ignores initial `null -> sessionId` attach transitions.
+     */
+    fun onActiveSessionChanged(prevSessionId: String?, newSessionId: String?) {
+        if (prevSessionId == null || prevSessionId == newSessionId) return
+        if (_pendingImages.value.isNotEmpty()) _pendingImages.value = emptyList()
+        if (_pendingFiles.value.isNotEmpty()) clearPendingFiles(deleteStaged = true)
     }
 
     fun startVoiceRecording() {
@@ -253,15 +276,20 @@ class ChatViewModel(
     fun sendPromptOrCommand(
         input: String,
         images: List<UiImageAttachment> = _pendingImages.value,
-        files: List<UiPendingUpload> = _pendingFiles.value
+        files: List<UiPendingUpload> = _pendingFiles.value,
+        isZh: Boolean = true
     ): Boolean {
-        val block = ContainerUploads.promptBlock(files)
+        val block = ContainerUploads.promptBlock(files, isZh = isZh)
         val finalInput = when {
             block.isBlank() -> input
             input.isBlank() -> block
             else -> "$input\n\n$block"
         }
-        val ok = runtimeSessionCoordinator.sendPromptOrCommand(finalInput, images = images)
+        val ok = runtimeSessionCoordinator.sendPromptOrCommand(
+            finalInput,
+            images = images,
+            hasContainerFiles = files.isNotEmpty()
+        )
         if (ok) {
             if (images.isNotEmpty()) _pendingImages.value = emptyList()
             if (files.isNotEmpty()) _pendingFiles.value = emptyList()

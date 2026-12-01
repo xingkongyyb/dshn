@@ -80,4 +80,53 @@ class RawKeyInputReducerTest {
             reduceRawKeyChange("", hasActiveComposition = false, previousHadComposition = false)
         )
     }
+
+    @Test
+    fun rapidBurstWithoutFrameResetDoesNotDuplicateCharacters() {
+        // Reproduces Android 16 live-device bug ("echo_ok_123" -> "eechho_ok_123") where rapid
+        // keys arrive before Compose pushes a sentinel reset back to Android's InputConnection.
+        var state = RawKeyState()
+        val emitted = StringBuilder()
+        val target = "echo_ok_123"
+        val buf = StringBuilder(RAW_KEY_SENTINEL)
+        for (ch in target) {
+            buf.append(ch)
+            val t = reduceRawKeyEvent(state, buf.toString(), hasActiveComposition = false)
+            state = t.nextState
+            t.bytesToSend?.let { emitted.append(it) }
+            assertEquals(false, t.resetField)
+        }
+        assertEquals(target, emitted.toString())
+    }
+
+    @Test
+    fun backspaceDuringRollingBurstEmitsSingleDel() {
+        var state = RawKeyState()
+        state = reduceRawKeyEvent(state, " echo", hasActiveComposition = false).nextState
+        val bs = reduceRawKeyEvent(state, " ech", hasActiveComposition = false)
+        assertEquals("\u007F", bs.bytesToSend)
+        assertEquals(false, bs.resetField)
+        assertEquals(" ech", bs.nextState.committedText)
+    }
+
+    @Test
+    fun idleResetHandlesBothStaleInFlightAndFreshNextKeyCleanly() {
+        val afterEcho = reduceRawKeyEvent(RawKeyState(), " echo", hasActiveComposition = false).nextState
+        val resetState = afterEcho.resetToSentinel()
+
+        // Branch 1: stale IME event arrives BEFORE the reset reached InputConnection (" echo!").
+        val raced = reduceRawKeyEvent(resetState, " echo!", hasActiveComposition = false)
+        assertEquals("!", raced.bytesToSend)
+
+        // Branch 2: reset reached InputConnection cleanly and user starts typing "echo" again (" e").
+        val fresh = reduceRawKeyEvent(resetState, " e", hasActiveComposition = false)
+        assertEquals("e", fresh.bytesToSend)
+    }
+
+    @Test
+    fun autocorrectMidBurstReplacesOnlyChangedSuffix() {
+        val s1 = reduceRawKeyEvent(RawKeyState(), " teh", hasActiveComposition = false).nextState
+        val s2 = reduceRawKeyEvent(s1, " the", hasActiveComposition = false)
+        assertEquals("\u007F\u007Fhe", s2.bytesToSend)
+    }
 }

@@ -161,7 +161,13 @@ fun ChatScreen(
     }
 
     fun launchAlbumPicker() {
-        if (remainingImageSlots <= 0) return
+        if (remainingImageSlots <= 0) {
+            vm.showNotice(
+                "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
+                "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
+            )
+            return
+        }
         if (remainingImageSlots == 1) {
             albumSinglePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } else {
@@ -170,7 +176,13 @@ fun ChatScreen(
     }
 
     fun launchCameraCapture() {
-        if (remainingImageSlots <= 0) return
+        if (remainingImageSlots <= 0) {
+            vm.showNotice(
+                "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
+                "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
+            )
+            return
+        }
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
         // Photos are read into the attachment right after capture; drop leftovers older than a day.
         val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
@@ -241,6 +253,7 @@ fun ChatScreen(
         if (prev != null && prev != sessionId) {
             if (input.isEmpty()) draftsBySession.remove(prev) else draftsBySession[prev] = input
             input = sessionId?.let { draftsBySession[it] }.orEmpty()
+            vm.onActiveSessionChanged(prev, sessionId)
         }
         lastDraftSessionId = sessionId
     }
@@ -322,6 +335,7 @@ fun ChatScreen(
                             configOptions = configOptions,
                             onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
                             onOpenModelSettings = onOpenModelSettings,
+                            readOnly = readOnly,
                             sessionBusy = sessionBusy,
                             onRetryAttach = { vm.startRuntimeAndAttach() }
                         )
@@ -457,7 +471,7 @@ fun ChatScreen(
                     onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
                     configKey = sessionId,
                     onSend = {
-                        if (vm.sendPromptOrCommand(input, pendingImages, pendingFiles)) {
+                        if (vm.sendPromptOrCommand(input, pendingImages, pendingFiles, isZh = isZh)) {
                             input = ""
                             sessionId?.let { draftsBySession.remove(it) }
                             scrollToBottomNonce++

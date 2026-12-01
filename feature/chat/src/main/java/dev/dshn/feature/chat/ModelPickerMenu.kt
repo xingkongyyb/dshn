@@ -289,6 +289,40 @@ internal fun ModelEffortMenuChip(
     }
 }
 
+internal enum class ModelPillFallbackKind {
+    NO_CREDENTIAL,
+    READ_ONLY,
+    STOPPING,
+    SESSION_DISCONNECTED,
+    STARTING,
+    START_FAILED,
+    NOT_STARTED
+}
+
+/**
+ * Pure decision for what [ModelStatusPill] displays when no ACP model picker option is present.
+ * Kept pure so every lifecycle/read-only combination is covered by plain JUnit tests.
+ */
+internal fun resolveModelPillFallback(
+    runtimeState: RuntimeLifecycleState,
+    hasModelCredential: Boolean,
+    fastChatReady: Boolean,
+    readOnly: Boolean,
+    sessionBusy: Boolean
+): ModelPillFallbackKind {
+    if (!hasModelCredential) return ModelPillFallbackKind.NO_CREDENTIAL
+    if (readOnly) return ModelPillFallbackKind.READ_ONLY
+    if (runtimeState == RuntimeLifecycleState.STOPPING) return ModelPillFallbackKind.STOPPING
+    val runtimeUp = runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED
+    if (runtimeUp && !sessionBusy && !fastChatReady) return ModelPillFallbackKind.SESSION_DISCONNECTED
+    if (runtimeState == RuntimeLifecycleState.STARTING || runtimeUp) return ModelPillFallbackKind.STARTING
+    return if (runtimeState == RuntimeLifecycleState.ERROR) {
+        ModelPillFallbackKind.START_FAILED
+    } else {
+        ModelPillFallbackKind.NOT_STARTED
+    }
+}
+
 /**
  * Top-bar pill: one line with a status dot, the current model (and effort) or a state label, and a
  * chevron when tapping opens the model/effort menu. See the SPEC in the redesign task for the exact
@@ -304,6 +338,8 @@ internal fun ModelStatusPill(
     onSetOption: SetConfigOption,
     onOpenModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    /** True when viewing a read-only/corrupt historical chat (no live ACP session attached). */
+    readOnly: Boolean = false,
     /** True while a chat session is being created/resumed. */
     sessionBusy: Boolean = false,
     /** Retries creating/attaching the chat after the runtime came up but the session failed. */
@@ -311,66 +347,90 @@ internal fun ModelStatusPill(
 ) {
     val groups = groupComposerConfigOptions(configOptions)
     val model = groups.model
-    val starting = runtimeState == RuntimeLifecycleState.STARTING || runtimeState == RuntimeLifecycleState.STOPPING
-    val runtimeUp = runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED
 
-    when {
-        !hasModelCredential -> ModelPillTrigger(
-            tone = PillTone.WARNING,
-            label = tr("未配置模型", "Model not set"),
-            expanded = false,
-            pulsing = false,
-            chevron = false,
-            onClick = onOpenModelSettings,
-            modifier = modifier
-        )
-        // Runtime is up but no chat session is attached and nothing is in flight: the session
-        // create/resume failed (see the error banner). Say so instead of "starting" forever.
-        model == null && runtimeUp && !sessionBusy && !fastChatReady -> ModelPillTrigger(
-            tone = PillTone.ERROR,
-            label = tr("对话未连接，点按重试", "Chat not connected, tap to retry"),
-            expanded = false,
-            pulsing = false,
-            chevron = false,
-            onClick = onRetryAttach,
-            modifier = modifier
-        )
-        model == null && (starting || runtimeUp) -> ModelPillTrigger(
-            tone = PillTone.WARNING,
-            label = tr("正在启动…", "Starting…"),
-            expanded = false,
-            pulsing = true,
-            chevron = false,
-            onClick = null,
-            modifier = modifier
-        )
-        model == null -> ModelPillTrigger(
-            tone = if (runtimeState == RuntimeLifecycleState.ERROR) PillTone.ERROR else PillTone.NEUTRAL,
-            label = if (runtimeState == RuntimeLifecycleState.ERROR) tr("启动失败", "Failed to start") else tr("未启动", "Not started"),
-            expanded = false,
-            pulsing = false,
-            chevron = false,
-            onClick = null,
-            modifier = modifier
-        )
-        else -> {
-            val tone = when {
-                fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY -> PillTone.SUCCESS
-                runtimeState == RuntimeLifecycleState.DEGRADED -> PillTone.WARNING
-                runtimeState == RuntimeLifecycleState.ERROR -> PillTone.ERROR
-                else -> PillTone.NEUTRAL
-            }
-            ModelEffortMenu(model, groups.effort, onSetOption) { expanded, label, onClick ->
-                ModelPillTrigger(
-                    tone = tone,
-                    label = label,
-                    expanded = expanded,
-                    pulsing = streaming && tone == PillTone.SUCCESS,
-                    chevron = true,
-                    onClick = onClick,
-                    modifier = modifier
-                )
-            }
+    if (model == null) {
+        when (resolveModelPillFallback(runtimeState, hasModelCredential, fastChatReady, readOnly, sessionBusy)) {
+            ModelPillFallbackKind.NO_CREDENTIAL -> ModelPillTrigger(
+                tone = PillTone.WARNING,
+                label = tr("未配置模型", "Model not set"),
+                expanded = false,
+                pulsing = false,
+                chevron = false,
+                onClick = onOpenModelSettings,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.READ_ONLY -> ModelPillTrigger(
+                tone = PillTone.NEUTRAL,
+                label = tr("只读对话", "Read-only chat"),
+                expanded = false,
+                pulsing = false,
+                chevron = false,
+                onClick = null,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.STOPPING -> ModelPillTrigger(
+                tone = PillTone.NEUTRAL,
+                label = tr("正在停止…", "Stopping…"),
+                expanded = false,
+                pulsing = true,
+                chevron = false,
+                onClick = null,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.SESSION_DISCONNECTED -> ModelPillTrigger(
+                tone = PillTone.ERROR,
+                label = tr("对话未连接，点按重试", "Chat not connected, tap to retry"),
+                expanded = false,
+                pulsing = false,
+                chevron = false,
+                onClick = onRetryAttach,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.STARTING -> ModelPillTrigger(
+                tone = PillTone.WARNING,
+                label = tr("正在启动…", "Starting…"),
+                expanded = false,
+                pulsing = true,
+                chevron = false,
+                onClick = null,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.START_FAILED -> ModelPillTrigger(
+                tone = PillTone.ERROR,
+                label = tr("启动失败", "Failed to start"),
+                expanded = false,
+                pulsing = false,
+                chevron = false,
+                onClick = null,
+                modifier = modifier
+            )
+            ModelPillFallbackKind.NOT_STARTED -> ModelPillTrigger(
+                tone = PillTone.NEUTRAL,
+                label = tr("未启动", "Not started"),
+                expanded = false,
+                pulsing = false,
+                chevron = false,
+                onClick = null,
+                modifier = modifier
+            )
+        }
+    } else {
+        val tone = when {
+            fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY -> PillTone.SUCCESS
+            runtimeState == RuntimeLifecycleState.DEGRADED -> PillTone.WARNING
+            runtimeState == RuntimeLifecycleState.ERROR -> PillTone.ERROR
+            else -> PillTone.NEUTRAL
+        }
+        ModelEffortMenu(model, groups.effort, onSetOption) { expanded, label, onClick ->
+            ModelPillTrigger(
+                tone = tone,
+                label = label,
+                expanded = expanded,
+                pulsing = streaming && tone == PillTone.SUCCESS,
+                chevron = true,
+                onClick = onClick,
+                modifier = modifier
+            )
         }
     }
 }

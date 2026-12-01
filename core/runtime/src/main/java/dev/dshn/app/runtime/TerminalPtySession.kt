@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,7 +60,8 @@ class TerminalPtySession(
             )
         )
         proc = p
-        writer = OrderedPtyWriter(p.outputStream, scope)
+        val myWriter = OrderedPtyWriter(p.outputStream, scope)
+        writer = myWriter
         _running.value = true
 
         // Drain stderr continuously
@@ -101,6 +103,10 @@ class TerminalPtySession(
                 }
             } catch (_: Exception) {
             } finally {
+                // Close writer when the shell exits naturally so its consumer coroutine and stdin FD never leak.
+                myWriter.close()
+                if (writer === myWriter) writer = null
+                if (proc === p) proc = null
                 _running.value = false
             }
         }
@@ -131,17 +137,23 @@ class TerminalPtySession(
     fun stop() {
         readJob?.cancel()
         readJob = null
-        // Route the kill frame through the same ordered writer so it lands after every
-        // already-queued write, then close the writer - it drains and closes the stream
-        // asynchronously on Dispatchers.IO, so this call never blocks the caller (main) thread.
-        writer?.let { w ->
+        val prevWriter = writer
+        writer = null
+        val prevProc = proc
+        proc = null
+        _running.value = false
+        // Route the kill frame through the ordered writer and give the runner a brief window on
+        // Dispatchers.IO to clean up its PTY child before forcing process exit, never blocking Main.
+        prevWriter?.let { w ->
             w.send("{\"type\":\"kill\"}\n")
             w.close()
         }
-        writer = null
-        runCatching { proc?.destroyForcibly() }
-        proc = null
-        _running.value = false
+        if (prevProc != null) {
+            scope.launch(Dispatchers.IO) {
+                if (prevWriter != null) delay(120L)
+                runCatching { prevProc.destroyForcibly() }
+            }
+        }
     }
 }
 

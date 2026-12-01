@@ -2,6 +2,7 @@ package dev.dshn.feature.chat
 
 import dev.dshn.app.acp.AcpConfigChoice
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.runtime.RuntimeLifecycleState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,5 +98,49 @@ class ModelPickerMenuLogicTest {
         assertEquals(316, composerChipRowAvailableWidthDp(360))
         assertEquals(349, composerChipRowAvailableWidthDp(393))
         assertEquals(367, composerChipRowAvailableWidthDp(411))
+    }
+
+    @Test
+    fun modelPillFallbackHandlesReadOnlyStoppingAndDisconnectedStates() {
+        assertEquals(
+            ModelPillFallbackKind.READ_ONLY,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = true,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.STOPPING,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.STOPPING,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.SESSION_DISCONNECTED,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.STARTING,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = true
+            )
+        )
     }
 }
