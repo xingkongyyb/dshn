@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +73,7 @@ fun ModelSettingsScreen(
     val accountState by vm.deepSeekAccountState.collectAsStateWithLifecycle()
     val thirdPartyKeyMasks by vm.thirdPartyKeyMasks.collectAsStateWithLifecycle()
     val thirdPartyFetchStates by vm.thirdPartyFetchStates.collectAsStateWithLifecycle()
+    val modelTestState by vm.modelTestState.collectAsStateWithLifecycle()
 
     var draft by rememberSaveable { mutableStateOf("") }
     var savingKey by remember { mutableStateOf(false) }
@@ -275,6 +277,14 @@ fun ModelSettingsScreen(
                             }
                             if (hasApiKey) {
                                 OutlinedButton(
+                                    onClick = { vm.openModelTesterForOfficial() },
+                                    modifier = Modifier.testTag("settings_test_official_model_button")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr("测试配置", "Test"))
+                                }
+                                OutlinedButton(
                                     onClick = { confirmClear = true },
                                     modifier = Modifier.testTag("settings_clear_api_key_button")
                                 ) { Text(tr("清除", "Clear")) }
@@ -311,6 +321,8 @@ fun ModelSettingsScreen(
                         vm.setFilteredThirdPartyModelsEnabled(pid, enabled, query)
                     },
                     onAddManualModel = { pid, mid, supportsImg -> vm.addManualThirdPartyModel(pid, mid, supportsImg) },
+                    onUpdateModel = { pid, updated -> vm.updateThirdPartyModel(pid, updated) },
+                    onTestModel = { pid, mid -> vm.openModelTesterForThirdParty(pid, mid) },
                     onRemoveModel = { pid, mid -> vm.removeThirdPartyModel(pid, mid) },
                     onApplyToRuntime = { vm.applyThirdPartyProvidersToRuntime() }
                 )
@@ -373,13 +385,26 @@ fun ModelSettingsScreen(
             item {
                 InfoBanner(
                     text = tr(
-                        "模型和思考强度可以在对话输入框下方的按钮里随时切换（含 DeepSeek 官方账号、官方 API Key 及第三方 OpenAI 模型），每个对话单独生效。",
-                        "Switch models (DeepSeek official account, official API key, or third-party OpenAI models) and reasoning effort from the chips below the chat input."
+                        "模型和思考强度可以点对话页顶部的模型名随时切换（含 DeepSeek 官方账号、官方 API Key 及第三方 OpenAI 模型），每个对话单独生效。",
+                        "Switch models (DeepSeek official account, official API key, or third-party OpenAI models) and reasoning effort by tapping the model name at the top of the chat."
                     ),
                     tone = PillTone.NEUTRAL
                 )
             }
         }
+    }
+
+    if (modelTestState.open) {
+        ModelConfigTestDialog(
+            state = modelTestState,
+            onUpdateOptions = { modelId, tools, vision ->
+                vm.updateModelTestOptions(modelId, tools, vision)
+            },
+            onRunTest = { vm.runCurrentModelTest() },
+            onApplySuggestedPatch = { vm.applyModelTestSuggestedPatch() },
+            onCopyReport = { vm.copyToClipboard("model-test", it) },
+            onDismiss = { vm.dismissModelTester() }
+        )
     }
 
     if (confirmClear) {

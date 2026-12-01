@@ -13,6 +13,10 @@ import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.AppThemeMode
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.data.ClipboardHelper
+import dev.dshn.app.data.DEEPSEEK_DEFAULT_VISION_MODEL_ID
+import dev.dshn.app.data.ModelCapabilityCatalog
+import dev.dshn.app.data.ModelConfigTestReport
+import dev.dshn.app.data.ModelConfigTester
 import dev.dshn.app.data.PermissionTier
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
@@ -33,6 +37,7 @@ import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.security.AuditLogger
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.app.security.RootPolicyMode
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +48,17 @@ data class ThirdPartyFetchUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val lastFetchedCount: Int? = null
+)
+
+data class ModelTestUiState(
+    val open: Boolean = false,
+    val running: Boolean = false,
+    val targetProviderId: String? = null, // null = official DeepSeek API Key
+    val targetLabel: String = "",
+    val modelId: String = "",
+    val testTools: Boolean = true,
+    val testVision: Boolean = false,
+    val report: ModelConfigTestReport? = null
 )
 
 class SettingsViewModel(
@@ -77,8 +93,16 @@ class SettingsViewModel(
     private val _localPluginStagingBytes = MutableStateFlow(0L)
     val localPluginStagingBytes: StateFlow<Long> = _localPluginStagingBytes.asStateFlow()
 
+    // Guards importLocalPlugin against a fast double-tap on the install confirm dialog:
+    // runtimeSessionCoordinator's own busy guard only covers the final bridge registration
+    // call, leaving the earlier staging phase (which can take seconds) unguarded.
+    private val pluginImportInFlight = AtomicBoolean(false)
+
     private val _thirdPartyFetchStates = MutableStateFlow<Map<String, ThirdPartyFetchUiState>>(emptyMap())
     val thirdPartyFetchStates: StateFlow<Map<String, ThirdPartyFetchUiState>> = _thirdPartyFetchStates.asStateFlow()
+
+    private val _modelTestState = MutableStateFlow(ModelTestUiState())
+    val modelTestState: StateFlow<ModelTestUiState> = _modelTestState.asStateFlow()
 
     fun onSettingsHomeEntered() {
         environmentCoordinator.refreshManifestOnly()
@@ -261,18 +285,23 @@ class SettingsViewModel(
         )
 
         viewModelScope.launch(Dispatchers.IO) {
-            val res = ThirdPartyModelFetcher.fetchModels(effectiveUrl, effectiveKey)
+            val res = ThirdPartyModelFetcher.fetchModelsWithResolvedBaseUrl(effectiveUrl, effectiveKey)
             res.fold(
-                onSuccess = { fetched ->
+                onSuccess = { (fetched, resolvedBaseUrl) ->
                     val currentProvider = settingsStore.current().thirdPartyProviders
                         .firstOrNull { it.id == providerId } ?: return@fold
                     val merged = ThirdPartyModelFetcher.mergeFetchedModels(currentProvider.models, fetched)
                     val enabledCount = merged.count { it.enabled }
+                    val baseUrlAdjusted = resolvedBaseUrl.isNotBlank() && resolvedBaseUrl != currentProvider.baseUrl
                     settingsStore.update { cur ->
                         cur.copy(
                             thirdPartyProviders = cur.thirdPartyProviders.map { p ->
                                 if (p.id == providerId) {
-                                    p.copy(models = merged, lastFetchedAtMs = System.currentTimeMillis())
+                                    p.copy(
+                                        baseUrl = if (baseUrlAdjusted) resolvedBaseUrl else p.baseUrl,
+                                        models = merged,
+                                        lastFetchedAtMs = System.currentTimeMillis()
+                                    )
                                 } else {
                                     p
                                 }
@@ -369,17 +398,24 @@ class SettingsViewModel(
                         val existing = p.models.firstOrNull { it.id == cleanId }
                         val nextModels = if (existing != null) {
                             p.models.map { m ->
-                                if (m.id == cleanId) m.copy(enabled = true, supportsImage = m.supportsImage || supportsImage) else m
+                                if (m.id == cleanId) {
+                                    ModelCapabilityCatalog.enrichFetchedModel(
+                                        m.copy(enabled = true, supportsImage = m.supportsImage || supportsImage)
+                                    )
+                                } else {
+                                    m
+                                }
                             }
                         } else {
-                            listOf(
+                            val enriched = ModelCapabilityCatalog.enrichFetchedModel(
                                 ThirdPartyModelEntry(
                                     id = cleanId,
                                     name = cleanId,
                                     enabled = true,
                                     supportsImage = supportsImage
                                 )
-                            ) + p.models
+                            )
+                            listOf(enriched) + p.models
                         }
                         p.copy(models = nextModels)
                     }
@@ -390,6 +426,32 @@ class SettingsViewModel(
         runtimeSessionCoordinator.syncModelProvidersAfterEdit(
             triggerRestartHintIfRunning = true,
             autoStartIfStopped = true
+        )
+    }
+
+    fun updateThirdPartyModel(providerId: String, updated: ThirdPartyModelEntry) {
+        val cleanId = updated.id.trim()
+        if (cleanId.isEmpty()) return
+        settingsStore.update { cur ->
+            cur.copy(
+                thirdPartyProviders = cur.thirdPartyProviders.map { p ->
+                    if (p.id != providerId) p
+                    else p.copy(
+                        models = p.models.map { m ->
+                            if (m.id == cleanId) updated.copy(id = cleanId, name = updated.name.trim().ifEmpty { cleanId })
+                            else m
+                        }
+                    )
+                }
+            )
+        }
+        statusBannerBus.showLocalized(
+            "已更新模型 $cleanId 的上下文与工具/多模态配置",
+            "Updated context, tools & modality settings for $cleanId"
+        )
+        runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+            triggerRestartHintIfRunning = true,
+            autoStartIfStopped = updated.enabled
         )
     }
 
@@ -410,6 +472,149 @@ class SettingsViewModel(
             triggerRestartHintIfRunning = true,
             autoStartIfStopped = true
         )
+    }
+
+    // --- Model Configuration Tester Tool ---
+
+    fun openModelTesterForOfficial(modelId: String = DEEPSEEK_DEFAULT_VISION_MODEL_ID) {
+        val cleanModel = modelId.trim().ifEmpty { DEEPSEEK_DEFAULT_VISION_MODEL_ID }
+        _modelTestState.value = ModelTestUiState(
+            open = true,
+            running = false,
+            targetProviderId = null,
+            targetLabel = "DeepSeek Official API",
+            modelId = cleanModel,
+            testTools = true,
+            testVision = cleanModel.contains("flash", ignoreCase = true),
+            report = null
+        )
+        runCurrentModelTest()
+    }
+
+    fun openModelTesterForThirdParty(providerId: String, modelId: String? = null) {
+        val provider = settingsStore.current().thirdPartyProviders.firstOrNull { it.id == providerId } ?: return
+        val chosen = provider.models.firstOrNull { it.id == modelId }
+            ?: provider.enabledModels().firstOrNull()
+            ?: provider.models.firstOrNull()
+        val targetModelId = chosen?.id ?: modelId.orEmpty()
+        _modelTestState.value = ModelTestUiState(
+            open = true,
+            running = false,
+            targetProviderId = provider.id,
+            targetLabel = provider.displayName,
+            modelId = targetModelId,
+            testTools = chosen?.supportsTools ?: true,
+            testVision = chosen?.supportsImage ?: false,
+            report = null
+        )
+        if (targetModelId.isNotBlank()) {
+            runCurrentModelTest()
+        }
+    }
+
+    fun updateModelTestOptions(
+        modelId: String? = null,
+        testTools: Boolean? = null,
+        testVision: Boolean? = null
+    ) {
+        val cur = _modelTestState.value
+        _modelTestState.value = cur.copy(
+            modelId = modelId ?: cur.modelId,
+            testTools = testTools ?: cur.testTools,
+            testVision = testVision ?: cur.testVision
+        )
+    }
+
+    fun runCurrentModelTest() {
+        val cur = _modelTestState.value
+        if (cur.running) return
+        _modelTestState.value = cur.copy(running = true, report = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = if (cur.targetProviderId == null) {
+                val baseUrl = settingsStore.current().deepseekBaseUrl?.takeIf { it.isNotBlank() }
+                    ?: "https://api.deepseek.com"
+                val key = settingsStore.getApiKey().orEmpty()
+                val m = ModelCapabilityCatalog.enrichFetchedModel(
+                    ThirdPartyModelEntry(
+                        id = cur.modelId.trim().ifEmpty { DEEPSEEK_DEFAULT_VISION_MODEL_ID },
+                        supportsImage = cur.testVision,
+                        supportsTools = cur.testTools
+                    )
+                )
+                ModelConfigTester.testOpenAiCompatibleModel(
+                    targetLabel = cur.targetLabel,
+                    baseUrl = baseUrl,
+                    apiKey = key,
+                    model = m,
+                    testTools = cur.testTools,
+                    testVision = cur.testVision,
+                    isDeepSeekOfficial = true
+                )
+            } else {
+                val provider = settingsStore.current().thirdPartyProviders
+                    .firstOrNull { it.id == cur.targetProviderId }
+                val key = settingsStore.getThirdPartyApiKey(cur.targetProviderId).orEmpty()
+                val entry = provider?.models?.firstOrNull { it.id == cur.modelId.trim() }
+                    ?: ModelCapabilityCatalog.enrichFetchedModel(
+                        ThirdPartyModelEntry(
+                            id = cur.modelId.trim(),
+                            supportsTools = cur.testTools,
+                            supportsImage = cur.testVision
+                        )
+                    )
+                val testReport = ModelConfigTester.testOpenAiCompatibleModel(
+                    targetLabel = provider?.displayName ?: cur.targetLabel,
+                    baseUrl = provider?.baseUrl.orEmpty(),
+                    apiKey = key,
+                    model = entry,
+                    testTools = cur.testTools,
+                    testVision = cur.testVision,
+                    isDeepSeekOfficial = false
+                )
+                // If a loopback https:// provider handshook over http:// during test, persist the
+                // resolved http:// URL so DSH inside the container uses it too.
+                if (provider != null &&
+                    testReport.baseUrl.isNotBlank() &&
+                    testReport.baseUrl != provider.baseUrl &&
+                    testReport.baseUrl.startsWith("http://")
+                ) {
+                    settingsStore.update { s ->
+                        s.copy(
+                            thirdPartyProviders = s.thirdPartyProviders.map { p ->
+                                if (p.id == provider.id) p.copy(baseUrl = testReport.baseUrl) else p
+                            }
+                        )
+                    }
+                    runtimeSessionCoordinator.syncModelProvidersAfterEdit(
+                        triggerRestartHintIfRunning = true,
+                        autoStartIfStopped = false
+                    )
+                }
+                testReport
+            }
+            _modelTestState.value = _modelTestState.value.copy(running = false, report = report)
+        }
+    }
+
+    fun applyModelTestSuggestedPatch() {
+        val cur = _modelTestState.value
+        val providerId = cur.targetProviderId ?: return
+        val patch = cur.report?.suggestedPatch ?: return
+        val modelId = cur.report.modelId
+        val provider = settingsStore.current().thirdPartyProviders.firstOrNull { it.id == providerId } ?: return
+        val existing = provider.models.firstOrNull { it.id == modelId } ?: return
+        val updated = existing.copy(
+            supportsTools = patch.supportsTools ?: existing.supportsTools,
+            supportsImage = patch.supportsImage ?: existing.supportsImage,
+            compatMaxTokensField = patch.compatMaxTokensField ?: existing.compatMaxTokensField,
+            compatSupportsStrictMode = patch.compatSupportsStrictMode ?: existing.compatSupportsStrictMode,
+            compatSupportsDeveloperRole = patch.compatSupportsDeveloperRole ?: existing.compatSupportsDeveloperRole
+        )
+        updateThirdPartyModel(providerId, updated)
+    }
+
+    fun dismissModelTester() {
+        _modelTestState.value = ModelTestUiState(open = false)
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -527,7 +732,7 @@ class SettingsViewModel(
     }
 
     fun installPlugin(spec: String, onCompleted: (Boolean) -> Unit = {}) {
-        runtimeSessionCoordinator.installPlugin(spec, onCompleted)
+        runtimeSessionCoordinator.installPlugin(spec.trim(), onCompleted)
     }
 
     fun importLocalPlugin(context: Context, uri: Uri) {
@@ -538,37 +743,51 @@ class SettingsViewModel(
             )
             return
         }
+        // Ignore a second request (e.g. a fast double-tap on the install confirm dialog) while the
+        // staging phase is in flight.
+        if (!pluginImportInFlight.compareAndSet(false, true)) {
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            statusBannerBus.showLocalized(
-                "正在导入本地插件包…",
-                "Importing local plugin package…"
-            )
-            val staged = LocalPluginImporter.stageLocalPluginUri(
-                context = context.applicationContext,
-                rootfs = environmentCoordinator.rootfsDir,
-                uri = uri
-            )
-            _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
-            staged.fold(
-                onSuccess = { item ->
-                    runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
-                        viewModelScope.launch(Dispatchers.IO) {
-                            if (!ok) {
-                                // Failed installs leave no pnpm reference; remove staged files immediately.
-                                LocalPluginImporter.deleteStagedArtifact(item)
+            var handedOffToInstall = false
+            try {
+                statusBannerBus.showLocalized(
+                    "正在导入本地插件包…",
+                    "Importing local plugin package…"
+                )
+                val staged = LocalPluginImporter.stageLocalPluginUri(
+                    context = context.applicationContext,
+                    rootfs = environmentCoordinator.rootfsDir,
+                    uri = uri
+                )
+                _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                staged.fold(
+                    onSuccess = { item ->
+                        handedOffToInstall = true
+                        runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                            pluginImportInFlight.set(false)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                if (!ok) {
+                                    // Failed installs leave no pnpm reference; remove staged files immediately.
+                                    LocalPluginImporter.deleteStagedArtifact(item)
+                                }
+                                _localPluginStagingBytes.value =
+                                    LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
                             }
-                            _localPluginStagingBytes.value =
-                                LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
                         }
+                    },
+                    onFailure = { err ->
+                        statusBannerBus.showLocalized(
+                            "本地插件导入失败：${err.message}",
+                            "Local plugin import failed: ${err.message}"
+                        )
                     }
-                },
-                onFailure = { err ->
-                    statusBannerBus.showLocalized(
-                        "本地插件导入失败：${err.message}",
-                        "Local plugin import failed: ${err.message}"
-                    )
+                )
+            } finally {
+                if (!handedOffToInstall) {
+                    pluginImportInFlight.set(false)
                 }
-            )
+            }
         }
     }
 

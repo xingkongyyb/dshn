@@ -134,6 +134,18 @@ class ContainerLauncher(private val context: Context) {
         }
         putAll(extraEnv)
 
+        // Ensure local loopback targets (e.g. on-device third-party OpenAI servers) always bypass
+        // any inherited proxy environment variables inside bxroot.
+        val existingNoProxy = (this["NO_PROXY"] ?: this["no_proxy"]).orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val mergedNoProxy = (existingNoProxy + listOf("localhost", "127.0.0.1", "::1"))
+            .distinct()
+            .joinToString(",")
+        put("NO_PROXY", mergedNoProxy)
+        put("no_proxy", mergedNoProxy)
+
         val dnsPreload = File(rootfs, "opt/dshn/dshn-dns-preload.cjs")
         if (dnsPreload.exists()) {
             val flag = "--require=/opt/dshn/dshn-dns-preload.cjs"

@@ -1,6 +1,7 @@
 package dev.dshn.app.data
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -14,7 +15,10 @@ import java.io.File
  *    holding DeepSeek Official Account OAuth grant & device ID, plus third-party API key refs.
  * 2. `/root/.dsh/dshn-providers.patch.yml` (Cordis `--patch` overlay)
  *    configuring `llm-pi-ai` with user-enabled third-party OpenAI-compatible providers/models
- *    and fallback `acp` default provider routing when DeepSeek Official API Key is not set.
+ *    (explicit `contextWindow`, `maxTokens`, `input`, `reasoningEfforts`, and OpenAI `compat` flags
+ *    for reliable tool calling) and setting `acp`'s startup default route to a real vision-capable
+ *    model (`deepseek-flash` or vision-enabled third-party model) so `dsh-acp` advertises
+ *    `promptCapabilities.image = true`.
  *
  * Official DeepSeek API Key (`/root/.dsh/api_key`) is intentionally untouched by this class.
  */
@@ -24,6 +28,21 @@ object DshContainerConfigSync {
 
     const val RECORD_ACCOUNT_DEFAULT = "deepseek-account-platform/default"
     const val RECORD_ACCOUNT_DEVICE = "deepseek-account-platform/device"
+    const val LOOPBACK_PLACEHOLDER_API_KEY = "dshn-local"
+
+    /**
+     * Resolves the credential passed to DSH `llm-pi-ai` / Fast-Chat for a third-party provider.
+     * Local loopback providers (e.g. `127.0.0.1` / `localhost` / `[::1]`) are allowed to operate
+     * without a user-supplied API key by falling back to [LOOPBACK_PLACEHOLDER_API_KEY].
+     */
+    fun effectiveThirdPartyApiKey(
+        provider: ThirdPartyProviderConfig,
+        apiKeys: Map<String, String>
+    ): String {
+        val explicit = apiKeys[provider.id]?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        return if (isLoopbackBaseUrl(provider.baseUrl)) LOOPBACK_PLACEHOLDER_API_KEY else ""
+    }
 
     fun activeThirdPartyProviders(
         providers: List<ThirdPartyProviderConfig>,
@@ -31,7 +50,7 @@ object DshContainerConfigSync {
     ): List<ThirdPartyProviderConfig> = providers.filter { p ->
         p.enabled &&
             normalizeOpenAiBaseUrl(p.baseUrl).isNotBlank() &&
-            !apiKeys[p.id].isNullOrBlank() &&
+            effectiveThirdPartyApiKey(p, apiKeys).isNotEmpty() &&
             p.enabledModels().isNotEmpty()
     }
 
@@ -45,12 +64,18 @@ object DshContainerConfigSync {
         thirdPartyApiKeys: Map<String, String>
     ): String {
         val refs = linkedMapOf<String, String>()
-        // Include all saved third-party keys (sorted stably) so refs stay available for llm-pi-ai.
         val knownProviderIds = providers.map { it.id }.toSet()
         for ((providerId, key) in thirdPartyApiKeys.entries.sortedBy { it.key }) {
             val trimmed = key.trim()
             if (trimmed.isNotEmpty() && (knownProviderIds.isEmpty() || providerId in knownProviderIds)) {
                 refs[thirdPartyApiKeyEnvRef(providerId)] = trimmed
+            }
+        }
+        // Keyless local loopback providers still need an env ref so DSH llm-pi-ai passes credential checks.
+        for (p in providers.sortedBy { it.id }) {
+            val refKey = thirdPartyApiKeyEnvRef(p.id)
+            if (refKey !in refs && p.enabled && isLoopbackBaseUrl(p.baseUrl)) {
+                refs[refKey] = LOOPBACK_PLACEHOLDER_API_KEY
             }
         }
 
@@ -92,14 +117,48 @@ object DshContainerConfigSync {
     }
 
     /**
+     * Model-level `compat` switches that DSH's llm-pi-ai accepts for `api: "openai-completions"`
+     * (the "offer" entries of its COMPLETIONS_COMPAT_GATE). A model-level switch outside this set makes
+     * DSH mark that model invalid (INVALID_CONFIG): ACP then advertises imagePrompt=false and session/new
+     * on that route fails with "Internal error". `supportsStrictTools`, for example, is Anthropic-only.
+     */
+    internal val OPENAI_COMPLETIONS_COMPAT_FIELDS: Set<String> = setOf(
+        "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
+        "supportsFinishReason", "maxTokensField", "requiresToolResultName", "requiresAssistantAfterToolResult",
+        "requiresThinkingAsText", "requiresReasoningContentOnAssistantMessages", "thinkingFormat",
+        "chatTemplateKwargs", "chatTemplateArgs", "supportsThinkingTokenBudget", "thinkingTokenBudgetField",
+        "vllmPriority", "supportsStrictMode", "cacheControlFormat", "supportsLongCacheRetention"
+    )
+
+    /**
+     * Resolves the default `acp` route written into `dshn-providers.patch.yml`:
+     * - Official API key -> `deepseek-official` / `deepseek-flash` (vision-capable in DSH 0.2.2-rc.5,
+     *   whereas upstream `dsh-acp-app` defaults to a route that may not advertise `supportsAcpImagePrompts`).
+     * - DeepSeek Account signed in -> `deepseek-account` / `deepseek-flash`.
+     * - Third-party providers only -> prefer the first enabled model with `supportsImage == true`
+     *   so `dsh-acp` advertises `promptCapabilities.image = true`, else first enabled model.
+     */
+    internal fun resolveAcpDefaultRoute(
+        activeThirdParty: List<ThirdPartyProviderConfig>,
+        hasOfficialApiKey: Boolean,
+        hasDeepSeekAccount: Boolean
+    ): Pair<String, String>? = when {
+        hasOfficialApiKey -> DEEPSEEK_OFFICIAL_API_PROVIDER_ID to DEEPSEEK_DEFAULT_VISION_MODEL_ID
+        hasDeepSeekAccount -> DEEPSEEK_ACCOUNT_PROVIDER_ID to DEEPSEEK_DEFAULT_VISION_MODEL_ID
+        activeThirdParty.isNotEmpty() -> {
+            val visionPair = activeThirdParty.firstNotNullOfOrNull { p ->
+                p.enabledModels().firstOrNull { it.supportsImage }?.let { m -> p.id to m.id.trim() }
+            }
+            visionPair ?: run {
+                val first = activeThirdParty.first()
+                first.id to first.enabledModels().first().id.trim()
+            }
+        }
+        else -> null
+    }
+
+    /**
      * Renders `/root/.dsh/dshn-providers.patch.yml` consumed by `dsh --patch`.
-     *
-     * Rules:
-     * - Official DeepSeek API Key (`hasOfficialApiKey == true`): never override `acp` default row.
-     * - Official API Key absent + DeepSeek Account signed in: set `acp` default to `deepseek-account` / `deepseek-flash`.
-     * - Official API Key absent + DeepSeek Account absent + enabled third-party provider ready:
-     *   set `acp` default to the first ready third-party provider & its first enabled model.
-     * - Whenever any third-party provider is ready, register `llm-pi-ai` with `providers` map.
      */
     fun renderProvidersPatchYaml(
         providers: List<ThirdPartyProviderConfig>,
@@ -108,9 +167,9 @@ object DshContainerConfigSync {
         hasDeepSeekAccount: Boolean
     ): String {
         val active = activeThirdPartyProviders(providers, thirdPartyApiKeys)
-        val needAcpOverride = !hasOfficialApiKey && (hasDeepSeekAccount || active.isNotEmpty())
+        val acpRoute = resolveAcpDefaultRoute(active, hasOfficialApiKey, hasDeepSeekAccount)
 
-        if (active.isEmpty() && !needAcpOverride) {
+        if (active.isEmpty() && acpRoute == null) {
             return "[]\n"
         }
 
@@ -128,38 +187,51 @@ object DshContainerConfigSync {
                     append("        api: \"openai-completions\"\n")
                     append("        baseURL: ").append(yamlQuote(normalizedUrl)).append('\n')
                     append("        apiKeyEnv: ").append(yamlQuote(envRef)).append('\n')
+                    append("        defaultContextWindow: ").append(ModelCapabilityCatalog.FALLBACK_CONTEXT_WINDOW).append('\n')
+                    append("        defaultMaxTokens: ").append(ModelCapabilityCatalog.FALLBACK_MAX_TOKENS).append('\n')
                     append("        defaultInput:\n")
                     append("          - \"text\"\n")
                     append("        models:\n")
                     for (m in p.enabledModels()) {
+                        val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(m)
+                        val maxTok = ModelCapabilityCatalog.effectiveMaxTokens(m)
+                        val maxTokField = ModelCapabilityCatalog.effectiveMaxTokensField(m, normalizedUrl)
+                        val devRole = ModelCapabilityCatalog.effectiveSupportsDeveloperRole(m, normalizedUrl)
                         append("          - id: ").append(yamlQuote(m.id.trim())).append('\n')
                         val mName = m.name.trim().ifEmpty { m.id.trim() }
                         append("            name: ").append(yamlQuote(mName)).append('\n')
+                        append("            contextWindow: ").append(ctxWin).append('\n')
+                        append("            maxTokens: ").append(maxTok).append('\n')
+                        append("            input:\n")
+                        append("              - \"text\"\n")
                         if (m.supportsImage) {
-                            append("            input:\n")
-                            append("              - \"text\"\n")
                             append("              - \"image\"\n")
                         }
-                        if (m.contextWindow != null && m.contextWindow > 0) {
-                            append("            contextWindow: ").append(m.contextWindow).append('\n')
+                        if (m.supportsReasoning) {
+                            append("            reasoningEfforts:\n")
+                            append("              off: null\n")
+                            append("              low: \"low\"\n")
+                            append("              medium: \"medium\"\n")
+                            append("              high: \"high\"\n")
+                        } else {
+                            append("            reasoningEfforts: false\n")
                         }
-                        if (m.maxTokens != null && m.maxTokens > 0) {
-                            append("            maxTokens: ").append(m.maxTokens).append('\n')
-                        }
+                        append("            compat:\n")
+                        append("              supportsStore: ").append(m.compatSupportsStore).append('\n')
+                        append("              supportsDeveloperRole: ").append(devRole).append('\n')
+                        append("              supportsReasoningEffort: ").append(m.supportsReasoning).append('\n')
+                        append("              supportsUsageInStreaming: true\n")
+                        append("              supportsFinishReason: true\n")
+                        append("              maxTokensField: ").append(yamlQuote(maxTokField)).append('\n')
+                        append("              supportsStrictMode: ").append(m.compatSupportsStrictMode).append('\n')
                     }
                 }
             }
-            if (needAcpOverride) {
-                val (defaultProvider, defaultModel) = if (hasDeepSeekAccount) {
-                    DEEPSEEK_ACCOUNT_PROVIDER_ID to "deepseek-flash"
-                } else {
-                    val firstProvider = active.first()
-                    firstProvider.id to firstProvider.enabledModels().first().id.trim()
-                }
+            if (acpRoute != null) {
                 append("- id: acp\n")
                 append("  config:\n")
-                append("    provider: ").append(yamlQuote(defaultProvider)).append('\n')
-                append("    model: ").append(yamlQuote(defaultModel)).append('\n')
+                append("    provider: ").append(yamlQuote(acpRoute.first)).append('\n')
+                append("    model: ").append(yamlQuote(acpRoute.second)).append('\n')
             }
         }
     }
@@ -183,21 +255,46 @@ object DshContainerConfigSync {
                     put("api", "openai-completions")
                     put("baseURL", normalizedUrl)
                     put("apiKeyEnv", envRef)
+                    put("defaultContextWindow", ModelCapabilityCatalog.FALLBACK_CONTEXT_WINDOW)
+                    put("defaultMaxTokens", ModelCapabilityCatalog.FALLBACK_MAX_TOKENS)
                     put("defaultInput", JsonArray(listOf(JsonPrimitive("text"))))
                     put("models", buildJsonArray {
                         for (m in p.enabledModels()) {
+                            val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(m)
+                            val maxTok = ModelCapabilityCatalog.effectiveMaxTokens(m)
+                            val maxTokField = ModelCapabilityCatalog.effectiveMaxTokensField(m, normalizedUrl)
+                            val devRole = ModelCapabilityCatalog.effectiveSupportsDeveloperRole(m, normalizedUrl)
                             add(buildJsonObject {
                                 put("id", m.id.trim())
                                 put("name", m.name.trim().ifEmpty { m.id.trim() })
-                                if (m.supportsImage) {
-                                    put("input", JsonArray(listOf(JsonPrimitive("text"), JsonPrimitive("image"))))
+                                put("contextWindow", ctxWin)
+                                put("maxTokens", maxTok)
+                                put(
+                                    "input",
+                                    JsonArray(
+                                        if (m.supportsImage) listOf(JsonPrimitive("text"), JsonPrimitive("image"))
+                                        else listOf(JsonPrimitive("text"))
+                                    )
+                                )
+                                if (m.supportsReasoning) {
+                                    put("reasoningEfforts", buildJsonObject {
+                                        put("off", JsonNull)
+                                        put("low", "low")
+                                        put("medium", "medium")
+                                        put("high", "high")
+                                    })
+                                } else {
+                                    put("reasoningEfforts", false)
                                 }
-                                if (m.contextWindow != null && m.contextWindow > 0) {
-                                    put("contextWindow", m.contextWindow)
-                                }
-                                if (m.maxTokens != null && m.maxTokens > 0) {
-                                    put("maxTokens", m.maxTokens)
-                                }
+                                put("compat", buildJsonObject {
+                                    put("supportsStore", m.compatSupportsStore)
+                                    put("supportsDeveloperRole", devRole)
+                                    put("supportsReasoningEffort", m.supportsReasoning)
+                                    put("supportsUsageInStreaming", true)
+                                    put("supportsFinishReason", true)
+                                    put("maxTokensField", maxTokField)
+                                    put("supportsStrictMode", m.compatSupportsStrictMode)
+                                })
                             })
                         }
                     })
@@ -238,17 +335,13 @@ object DshContainerConfigSync {
         atomicWriteOwnerOnly(patchFile, patchYaml)
     }
 
-    /**
-     * Returns environment variable pairs for active third-party providers so both
-     * `.credentials.yaml` refs AND container `process.env` contain the keys.
-     */
     fun buildThirdPartyEnvVars(
         providers: List<ThirdPartyProviderConfig>,
         thirdPartyApiKeys: Map<String, String>
     ): Map<String, String> {
         val out = linkedMapOf<String, String>()
         for (p in activeThirdPartyProviders(providers, thirdPartyApiKeys)) {
-            val key = thirdPartyApiKeys[p.id]?.trim().orEmpty()
+            val key = effectiveThirdPartyApiKey(p, thirdPartyApiKeys)
             if (key.isNotEmpty()) {
                 out[thirdPartyApiKeyEnvRef(p.id)] = key
             }

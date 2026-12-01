@@ -96,14 +96,17 @@ class DshContainerConfigSyncTest {
     }
 
     @Test
-    fun providersPatch_neverOverridesAcpWhenOfficialApiKeyIsPresent() {
+    fun providersPatch_emitsContextCompatAndVisionCapableAcpDefault() {
         val providers = listOf(
             ThirdPartyProviderConfig(
                 id = "dshn-tp-openai",
                 displayName = "OpenAI",
                 baseUrl = "https://api.openai.com/v1",
                 enabled = true,
-                models = listOf(ThirdPartyModelEntry(id = "gpt-4o", enabled = true))
+                models = listOf(
+                    ThirdPartyModelEntry(id = "gpt-4o", enabled = true, supportsImage = true),
+                    ThirdPartyModelEntry(id = "o3-mini", enabled = true, supportsReasoning = true)
+                )
             )
         )
         val keys = mapOf("dshn-tp-openai" to "sk-openai-123456")
@@ -115,7 +118,13 @@ class DshContainerConfigSyncTest {
             hasDeepSeekAccount = true
         )
         assertTrue(withOfficialKey.contains("- id: llm-pi-ai"))
-        assertFalse(withOfficialKey.contains("- id: acp"))
+        assertTrue(withOfficialKey.contains("contextWindow: 128000"))
+        assertTrue(withOfficialKey.contains("maxTokens: 16384"))
+        assertTrue(withOfficialKey.contains("supportsStrictMode: false"))
+        assertTrue(withOfficialKey.contains("reasoningEfforts:"))
+        assertTrue(withOfficialKey.contains("- id: acp"))
+        assertTrue(withOfficialKey.contains("provider: \"deepseek-official\""))
+        assertTrue(withOfficialKey.contains("model: \"deepseek-flash\""))
 
         val accountOnly = DshContainerConfigSync.renderProvidersPatchYaml(
             providers = emptyList(),
@@ -126,14 +135,54 @@ class DshContainerConfigSyncTest {
         assertFalse(accountOnly.contains("- id: llm-pi-ai"))
         assertTrue(accountOnly.contains("- id: acp"))
         assertTrue(accountOnly.contains("provider: \"deepseek-account\""))
+        assertTrue(accountOnly.contains("model: \"deepseek-flash\""))
 
-        val officialOnly = DshContainerConfigSync.renderProvidersPatchYaml(
-            providers = emptyList(),
-            thirdPartyApiKeys = emptyMap(),
-            hasOfficialApiKey = true,
+        val thirdPartyOnly = DshContainerConfigSync.renderProvidersPatchYaml(
+            providers = listOf(
+                ThirdPartyProviderConfig(
+                    id = "dshn-tp-relay",
+                    displayName = "Relay",
+                    baseUrl = "https://relay.example.com/v1",
+                    enabled = true,
+                    models = listOf(
+                        ThirdPartyModelEntry(id = "text-only-model", enabled = true, supportsImage = false),
+                        ThirdPartyModelEntry(id = "gemini-2.5-pro", enabled = true, supportsImage = true, supportsReasoning = true)
+                    )
+                )
+            ),
+            thirdPartyApiKeys = mapOf("dshn-tp-relay" to "sk-relay-123"),
+            hasOfficialApiKey = false,
             hasDeepSeekAccount = false
         )
-        assertEquals("[]\n", officialOnly)
+        assertTrue(thirdPartyOnly.contains("maxTokensField: \"max_tokens\""))
+        assertTrue(thirdPartyOnly.contains("supportsDeveloperRole: false"))
+        // Should pick vision-capable model as ACP default so imagePrompt advertises true
+        assertTrue(thirdPartyOnly.contains("model: \"gemini-2.5-pro\""))
+
+        val nothingConfigured = DshContainerConfigSync.renderProvidersPatchYaml(
+            providers = emptyList(),
+            thirdPartyApiKeys = emptyMap(),
+            hasOfficialApiKey = false,
+            hasDeepSeekAccount = false
+        )
+        assertEquals("[]\n", nothingConfigured)
+    }
+
+    @Test
+    fun capabilityCatalogAndModelTesterHelpersWorkCorrectly() {
+        val gemini = ModelCapabilityCatalog.inferDefaults("google/gemini-2.5-pro")
+        assertEquals(1_048_576, gemini.contextWindow)
+        assertEquals(65_536, gemini.maxTokens)
+        assertTrue(gemini.supportsTools && gemini.supportsImage && gemini.supportsReasoning)
+
+        val parsed = ModelConfigTester.parseChatSummary(
+            """{"model":"gpt-4o-2024","choices":[{"message":{"content":"Red","tool_calls":[{"function":{"name":"get_server_time"}}]}}]}"""
+        )
+        assertEquals("gpt-4o-2024", parsed.returnedModel)
+        assertEquals("Red", parsed.textPreview)
+        assertEquals(listOf("get_server_time"), parsed.toolCallNames)
+        assertTrue(ModelConfigTester.TINY_RED_PNG_BASE64.length > 40)
+        assertFalse(ModelConfigTester.TINY_RED_PNG_BASE64.contains('\n'))
     }
 
     @Test
