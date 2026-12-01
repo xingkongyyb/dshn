@@ -2,13 +2,14 @@ mod extractor;
 #[cfg(feature = "fast-chat")]
 mod fast_chat;
 mod frame;
+mod pty;
 
 use std::path::Path;
 
-use jni::objects::{JByteArray, JByteBuffer, JClass, JLongArray, JObject, JString, JValue};
-use jni::sys::{jboolean, jint, jlong, JNI_FALSE};
-#[cfg(feature = "fast-chat")]
-use jni::sys::JNI_TRUE;
+use jni::objects::{
+    JByteArray, JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue,
+};
+use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 #[cfg(feature = "fast-chat")]
@@ -24,7 +25,7 @@ pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativeEngineInfo
     _cls: JClass<'local>,
 ) -> JString<'local> {
     let info = format!(
-        "dshn-core {} (rust-{}; gzip-zlib-rs,zstd,sha2,fast-chat-tls,frame-jpeg)",
+        "dshn-core {} (rust-{}; gzip-zlib-rs,zstd,sha2,fast-chat-tls,frame-jpeg,posix-pty)",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
@@ -219,4 +220,110 @@ pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativeEncodeVirt
         Ok(None) => JByteArray::default(),
         Err(_) => JByteArray::default(),
     }
+}
+
+fn read_jstring_array(env: &mut JNIEnv, arr: &JObjectArray) -> Result<Vec<String>, String> {
+    if arr.is_null() {
+        return Ok(Vec::new());
+    }
+    let len = env
+        .get_array_length(arr)
+        .map_err(|e| format!("Failed to read array length: {e}"))?;
+    let mut out = Vec::with_capacity(len.max(0) as usize);
+    for i in 0..len {
+        let obj = env
+            .get_object_array_element(arr, i)
+            .map_err(|e| format!("Failed to read array element {i}: {e}"))?;
+        if obj.is_null() {
+            continue;
+        }
+        let jstr = JString::from(obj);
+        let s: String = env
+            .get_string(&jstr)
+            .map_err(|e| format!("Failed to decode string at {i}: {e}"))?
+            .into();
+        out.push(s);
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativePtyOpen<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    argv: JObjectArray<'local>,
+    envp: JObjectArray<'local>,
+    cols: jint,
+    rows: jint,
+) -> JIntArray<'local> {
+    let argv_vec = match read_jstring_array(&mut env, &argv) {
+        Ok(v) => v,
+        Err(e) => {
+            throw_io(&mut env, &e);
+            return JIntArray::default();
+        }
+    };
+    let envp_vec = match read_jstring_array(&mut env, &envp) {
+        Ok(v) => v,
+        Err(e) => {
+            throw_io(&mut env, &e);
+            return JIntArray::default();
+        }
+    };
+
+    match pty::spawn_pty(&argv_vec, &envp_vec, cols, rows) {
+        Ok(res) => match env.new_int_array(2) {
+            Ok(out) => {
+                let vals: [jint; 2] = [res.master_fd, res.child_pid];
+                if env.set_int_array_region(&out, 0, &vals).is_ok() {
+                    out
+                } else {
+                    JIntArray::default()
+                }
+            }
+            Err(_) => JIntArray::default(),
+        },
+        Err(e) => {
+            throw_io(&mut env, &e);
+            JIntArray::default()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativePtyResize<'local>(
+    _env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    master_fd: jint,
+    cols: jint,
+    rows: jint,
+) -> jboolean {
+    if pty::resize_pty(master_fd, cols, rows) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativePtyKill<'local>(
+    _env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    child_pid: jint,
+    signal: jint,
+) -> jboolean {
+    if pty::kill_pty(child_pid, signal) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dshn_app_runtime_DshnNativeCore_nativePtyWaitPid<'local>(
+    _env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    child_pid: jint,
+) -> jint {
+    pty::wait_pty(child_pid)
 }
