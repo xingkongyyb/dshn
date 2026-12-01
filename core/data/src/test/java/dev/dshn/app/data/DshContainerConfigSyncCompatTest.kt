@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Regression for the preview "Internal error" on chats routed to a third-party model: DSH 0.2.3
+ * Regression for the "Internal error" on chats routed to a third-party model: DSH
  * rejects model-level compat switches its openai-completions protocol does not take, which made
  * every DSHN third-party model invalid while `supportsStrictTools` was emitted.
  */
