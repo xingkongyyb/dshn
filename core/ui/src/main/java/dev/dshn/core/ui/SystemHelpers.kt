@@ -86,9 +86,19 @@ fun openUrl(ctx: Context, url: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 }
 
-fun appVersionName(ctx: Context): String = runCatching {
-    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
-}.getOrDefault("")
+@Volatile
+private var cachedAppVersionName: String? = null
+
+fun appVersionName(ctx: Context): String {
+    cachedAppVersionName?.let { return it }
+    val resolved = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    }.getOrDefault("")
+    if (resolved.isNotEmpty()) {
+        cachedAppVersionName = resolved
+    }
+    return resolved
+}
 
 /** Increments every time the host activity resumes; use as a key to re-read system state. */
 @Composable

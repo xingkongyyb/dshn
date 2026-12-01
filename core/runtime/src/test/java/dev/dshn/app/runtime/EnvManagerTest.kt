@@ -455,4 +455,72 @@ class EnvManagerTest {
         }
         return raw.toByteArray()
     }
+
+    @Test
+    fun ensureRuntimeAssetsSkipsRedundantReadsWhenApkFingerprintMatches() {
+        val filesDir = File(System.getProperty("java.io.tmpdir"), "dshn-env-fast-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val rootfs = File(filesDir, "linux/ubuntu").apply { mkdirs() }
+            File(rootfs, "bin/sh").apply { parentFile?.mkdirs(); writeText("#!/bin/sh\n") }
+            File(rootfs, "opt/node24/bin/node").apply { parentFile?.mkdirs(); writeText("node") }
+            File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
+                parentFile?.mkdirs()
+                writeText("""{"version":"0.2.3-alpha.3"}""")
+            }
+            File(rootfs, "opt/node24/include/node/node_version.h").apply {
+                parentFile?.mkdirs()
+                writeText("#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 22\n#define NODE_PATCH_VERSION 3\n")
+            }
+
+            val assets = mapOf(
+                "dshn/dshn-bridge.patch.yml" to "# patch\n".toByteArray(),
+                "dshn/dshn-dns-preload.cjs" to "// dns\n".toByteArray(),
+                "dshn/dshn-session-bridge.mjs" to "// bridge\n".toByteArray(),
+                "dshn/dshn-mcp-relay.mjs" to "// relay\n".toByteArray(),
+                "dshn/dshn-pty-runner.mjs" to "// pty\n".toByteArray()
+            )
+            var openerCalls = 0
+            var apkStamp = "133185162:1796128000000"
+            val env = EnvManager(
+                filesDir = filesDir,
+                assetOpener = { p ->
+                    openerCalls++
+                    assets[p] ?: error("missing $p")
+                },
+                apkFingerprintProvider = { apkStamp }
+            )
+
+            // 1. Initial sync reads all bundled assets and records apkFingerprint
+            val first = env.ensureRuntimeAssets()
+            assertTrue(first.rootfsReady)
+            assertEquals(apkStamp, first.apkFingerprint)
+            assertTrue(openerCalls >= 5)
+
+            // 2. Steady cold boot with unchanged APK skips APK reads completely
+            val callsAfterFirst = openerCalls
+            val second = env.ensureRuntimeAssets()
+            assertEquals(first.assetBundleHash, second.assetBundleHash)
+            assertEquals(callsAfterFirst, openerCalls)
+
+            // 3. Explicit force=true re-verifies assets
+            env.ensureRuntimeAssets(force = true)
+            assertTrue(openerCalls > callsAfterFirst)
+
+            // 4. Changing APK stamp invalidates fast path
+            val callsAfterForce = openerCalls
+            apkStamp = "133199999:1796129000000"
+            val updated = env.ensureRuntimeAssets()
+            assertEquals(apkStamp, updated.apkFingerprint)
+            assertTrue(openerCalls > callsAfterForce)
+
+            // 5. Missing staged file invalidates fast path even with identical APK stamp
+            val callsAfterUpdate = openerCalls
+            File(rootfs, "opt/dshn/dshn-session-bridge.mjs").delete()
+            env.ensureRuntimeAssets()
+            assertTrue(File(rootfs, "opt/dshn/dshn-session-bridge.mjs").isFile)
+            assertTrue(openerCalls > callsAfterUpdate)
+        } finally {
+            filesDir.deleteRecursively()
+        }
+    }
 }
