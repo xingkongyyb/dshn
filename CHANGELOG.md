@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0-rc.1 (2026-12-01, feat/rust-perf-engine · DSH 0.2.2-rc.5)
+
+### Changed — Channel Isolation, Signing & Version Re-numbering
+- **Side-by-side Co-installation & Independent Signing**:
+  - RC track (`DSHN`, `dev.dshn.app`, `dshn://deepseek-account`) now uses its own dedicated `rcRelease` signing config (`DSHN_RC_*`, completely independent from `DSHN Alpha`'s `dev.dshn.app.alpha` / `dshn-alpha://` / `DSHN_ALPHA_*` signing key) so both apps install and run side-by-side with zero package, OAuth callback, FileProvider, or UDS/HTTP port collision.
+  - Hardened `RootCommandPolicy` to protect both `dev.dshn.app/files/security` and `dev.dshn.app.alpha/files/security`, and removed hardcoded `dev.dshn.app` package strings in `SetupSharedComponents` and `DeviceLabCards`.
+- **Re-numbered Version**: `versionName = 0.4.0-rc.1`, `versionCode = 40001` (`0.4.x` RC track, cleanly separated from `0.5.x` Alpha track `500xx`).
+
+### Added & Optimized (Pure DSH 0.2.2-rc.5, excluding 0.2.3-alpha voice & Git plugin importer)
+- **Bundled `pnpm 10.34.9` & Env Safety**: bundled pure-JS `pnpm 10.34.9` (`0.3.2-u24.04.5-n24.22.3-dsh0.2.2-rc.5-pnpm10.34.9-acp-glibc`), auto-prepare-and-retry on `missingPnpm`, `needsBundledEnvUpgrade` overwrite-upgrade protection, `filterBridgePatchEntries`, reproducible `scripts/env/`, ACP close deadlock & detailed RPC error fixes, and process-tree cleanup on stop.
+- **Third-Party Model Tester & Loopback Handshake**: `ModelCapabilityCatalog`, `ModelConfigTester`, `ModelConfigTestDialog`, `COMPLETIONS_COMPAT_GATE` whitelist fix (no invalid `supportsStrictTools`), and seamless local loopback (`127.0.0.1` / `localhost` / `::1`) cleartext + `https->http` fallback + `NO_PROXY`.
+- **Chat Redesign & Native Vision**: top-bar model/effort picker, single-row composer, gallery/camera/file `AttachSheet` with session attachment isolation, time-of-day greetings, and native ACP multimodal image prompts.
+- **O1–O5 Performance & Terminal Reliability**: Streamable HTTP Device Bridge MCP (eliminating resident relay subprocess), Rust native POSIX PTY (`pty.rs`), ordered PTY/root-shell writer & Android 16 live-key deduplication (`RawKeyInputReducer`), row-virtualized & frame-coalesced terminal viewport, parallel cold-start + lazy DI + `apkFingerprint` asset fast-path, and row-virtualized `PluginsScreen`.
+
 ## 0.4.0-perf (2026-11-27, feat/rust-perf-engine)
 
 ### Added — DSH Plugins Management, Interactive Context Inspector & Cleaner Model Picker

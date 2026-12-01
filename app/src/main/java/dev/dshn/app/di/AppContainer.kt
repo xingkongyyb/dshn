@@ -55,7 +55,8 @@ class AppContainer(application: Application) {
     val deepSeekAccountManager: DeepSeekAccountManager by lazy {
         DeepSeekAccountManager(
             settingsStore = settingsStore,
-            statusBannerBus = statusBannerBus
+            statusBannerBus = statusBannerBus,
+            callbackScheme = application.getString(dev.dshn.app.R.string.dshn_deep_link_scheme)
         )
     }
 

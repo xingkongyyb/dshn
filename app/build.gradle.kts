@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,26 @@ plugins {
 }
 
 val skipBundledEnv = providers.gradleProperty("dshnSkipBundledEnv").map { it.equals("true", ignoreCase = true) }.getOrElse(false)
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+
+fun signingProp(name: String): String? =
+    providers.gradleProperty(name).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+        ?: localProps.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val rcStoreFilePath = signingProp("DSHN_RC_STORE_FILE")
+val rcStorePassword = signingProp("DSHN_RC_STORE_PASSWORD")
+val rcKeyAlias = signingProp("DSHN_RC_KEY_ALIAS")
+val rcKeyPassword = signingProp("DSHN_RC_KEY_PASSWORD")
+val hasRcSigningConfig = !rcStoreFilePath.isNullOrBlank() &&
+    !rcStorePassword.isNullOrBlank() &&
+    !rcKeyAlias.isNullOrBlank() &&
+    !rcKeyPassword.isNullOrBlank() &&
+    file(rcStoreFilePath).isFile
 
 android {
     namespace = "dev.dshn.app"
@@ -16,25 +38,50 @@ android {
         applicationId = "dev.dshn.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.0-perf"
+        // Structured versionCode: MMmmppbb -> 0.4.0-rc.1 = 40001 (0.4.x RC track, disjoint from 0.5.x Alpha 500xx)
+        versionCode = 40001
+        versionName = "0.4.0-rc.1"
+        manifestPlaceholders["dshnDeepLinkScheme"] = "dshn"
+        resValue("string", "dshn_deep_link_scheme", "dshn")
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    signingConfigs {
+        if (hasRcSigningConfig) {
+            create("rcRelease") {
+                storeFile = file(rcStoreFilePath!!)
+                storePassword = rcStorePassword
+                keyAlias = rcKeyAlias
+                keyPassword = rcKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
     }
 
     buildTypes {
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasRcSigningConfig) {
+                signingConfig = signingConfigs.getByName("rcRelease")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
-        // R8-minified developer/testing build signed with the local machine's debug keystore.
-        // WARNING: Cannot upgrade-install over an official `release` APK or across different build hosts.
+        // R8-minified developer/testing build: uses the dedicated RC signing key when configured locally
+        // so RC and Alpha APKs never share a certificate; falls back to debug keystore in keyless CI.
         create("devRelease") {
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasRcSigningConfig) {
+                signingConfigs.getByName("rcRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             versionNameSuffix = "-dev"
             matchingFallbacks += listOf("release")
         }

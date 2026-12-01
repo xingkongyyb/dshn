@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -234,7 +235,7 @@ fun RootfsPrepGuide(
     requiredAllowScripts: String,
     onCopy: (String) -> Unit
 ) {
-    val pkg = "dev.dshn.app"
+    val pkg = LocalContext.current.packageName
     val push = "adb push ubuntu-24.04-server-cloudimg-arm64-root.tar /data/local/tmp/"
     val extract = "adb shell run-as $pkg mkdir -p files/linux/ubuntu\n" +
         "adb shell run-as $pkg tar -xf /data/local/tmp/ubuntu-24.04-server-cloudimg-arm64-root.tar -C files/linux/ubuntu"

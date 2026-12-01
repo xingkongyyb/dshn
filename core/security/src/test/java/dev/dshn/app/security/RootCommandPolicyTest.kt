@@ -49,6 +49,7 @@ class RootCommandPolicyTest {
             listOf("dd", "if=/dev/zero", "of=/dev/block/sda"),
             listOf("reboot"),
             listOf("cat", "/data/data/dev.dshn.app/files/security/secrets.enc"),
+            listOf("cat", "/data/data/dev.dshn.app.alpha/files/security/secrets.enc"),
             listOf("cat", "/data/data/dev.dshn.app/files/security/audit.jsonl"),
             listOf("cat", "/proc/../etc/passwd"),
             listOf("ls", "/data/adb"),
@@ -75,6 +76,7 @@ class RootCommandPolicyTest {
 
         val hardBlocked = listOf(
             listOf("cat", "/data/data/dev.dshn.app/files/security/secrets.enc"),
+            listOf("cat", "/data/data/dev.dshn.app.alpha/files/security/secrets.enc"),
             listOf("cat", "/data/data/dev.dshn.app/files/security/adb_identity.enc"),
             listOf("rm", "/data/data/dev.dshn.app/files/security/audit.jsonl"),
             listOf("rm", "-rf", "/"),
