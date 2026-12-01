@@ -296,6 +296,75 @@ class EnvManagerTest {
         assertEquals(null, EnvManager.migrateLegacyCredentialsYamlText("# comment only\n"))
     }
 
+    private val samplePatchYaml = """
+        # Insert-only overlay for DSHN native Android integration.
+        # Does not mutate any file inside @deepseek-ai/dsh.
+        - insert:
+            - id: optional-module-a
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-a/lib/index.js
+              config:
+                mode: auto
+            - id: optional-module-b
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js
+            - id: dshn-session-bridge
+              name: ./dshn-session-bridge.mjs
+
+    """.trimIndent()
+
+    @Test
+    fun filterBridgePatchEntries_keepsEverything_whenAllAbsolutePathsExist() {
+        val result = EnvManager.filterBridgePatchEntries(samplePatchYaml) { true }
+        assertEquals(samplePatchYaml, result)
+    }
+
+    @Test
+    fun filterBridgePatchEntries_dropsMissingAbsoluteModules_keepsRelativeBridgeEntry() {
+        val result = EnvManager.filterBridgePatchEntries(samplePatchYaml) { false }
+        assertFalse(result.contains("optional-module-a"))
+        assertFalse(result.contains("optional-module-b"))
+        assertTrue(result.contains("- id: dshn-session-bridge"))
+        assertTrue(result.contains("name: ./dshn-session-bridge.mjs"))
+        assertTrue(result.contains("- insert:"))
+        assertEquals(1, Regex("""^\s*- id:""", RegexOption.MULTILINE).findAll(result).count())
+    }
+
+    @Test
+    fun filterBridgePatchEntries_isIdempotent() {
+        val existingPaths = setOf(
+            "/opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js"
+        )
+        val once = EnvManager.filterBridgePatchEntries(samplePatchYaml) { existingPaths.contains(it) }
+        val twice = EnvManager.filterBridgePatchEntries(once) { existingPaths.contains(it) }
+        assertEquals(once, twice)
+        assertTrue(once.contains("- id: optional-module-b\n"))
+        assertFalse(once.contains("- id: optional-module-a\n"))
+    }
+
+    @Test
+    fun ensureRuntimeAssets_stagesBridgePatchFilteredToWhatIsActuallyOnDiskRootfs() {
+        val filesDir = tmp.newFolder("files-patch-filter")
+        val rootfs = setupFakeRootfs(filesDir)
+        File(
+            rootfs,
+            "opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js"
+        ).apply { parentFile!!.mkdirs(); writeText("// present\n") }
+
+        val env = EnvManager(
+            filesDir = filesDir,
+            assetOpener = { path ->
+                if (path == "dshn/dshn-bridge.patch.yml") samplePatchYaml.toByteArray(Charsets.UTF_8)
+                else "// asset:$path\n".toByteArray()
+            },
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") }
+        )
+
+        env.ensureRuntimeAssets()
+        val staged = File(rootfs, "opt/dshn/dshn-bridge.patch.yml").readText(Charsets.UTF_8)
+        assertTrue(staged.contains("- id: optional-module-b\n"))
+        assertFalse(staged.contains("- id: optional-module-a"))
+        assertTrue(staged.contains("- id: dshn-session-bridge"))
+    }
+
     private fun sha256(data: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 

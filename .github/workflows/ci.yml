@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, feat/rust-perf-engine ]
+    branches: [ main, feat/rust-perf-engine, 'preview/*' ]
   pull_request:
-    branches: [ main, feat/rust-perf-engine ]
+    branches: [ main, feat/rust-perf-engine, 'preview/*' ]
 
 concurrency:
   group: android-ci-${{ github.ref }}
@@ -27,12 +27,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify DSHN bridge & helper JS syntax
+      - name: Verify DSHN bridge & helper JS syntax and env-pack tests
         run: |
           node --check app/src/main/assets/dshn/dshn-dns-preload.cjs
           node --check app/src/main/assets/dshn/dshn-mcp-relay.mjs
           node --check app/src/main/assets/dshn/dshn-pty-runner.mjs
           node --check app/src/main/assets/dshn/dshn-session-bridge.mjs
+          node --test scripts/env/lib/tar.test.mjs
 
       - name: Run Rust unit tests & relay compile check
         run: |

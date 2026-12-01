@@ -1334,12 +1334,14 @@ class RuntimeSessionCoordinator(
     }
 
     fun setPluginEnabled(name: String, enabled: Boolean) {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, name)) return
         scope.launch {
-            _pluginsBusyName.value = name
             _pluginsError.value = null
-            val res = runCatching { runtimeController.setPluginEnabledFromBridge(name, enabled) }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { runtimeController.setPluginEnabledFromBridge(name, enabled) }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     if (act.restartRequired) {
@@ -1375,57 +1377,116 @@ class RuntimeSessionCoordinator(
 
     fun installPlugin(spec: String, onCompleted: (Boolean) -> Unit = {}) {
         val trimmed = spec.trim()
-        if (trimmed.isEmpty() || _pluginsBusyName.value != null) return
+        if (trimmed.isEmpty() || !_pluginsBusyName.compareAndSet(null, "__install__")) {
+            // Busy-guard early return must still resolve the caller's callback: SettingsViewModel's
+            // import flows only clean up staged plugin artifacts inside onCompleted, so swallowing
+            // it here would leak staged files under /root/.dsh/local-plugins/ on a double-submit.
+            onCompleted(false)
+            return
+        }
         scope.launch {
-            _pluginsBusyName.value = "__install__"
             _pluginsError.value = null
-            val res = runCatching { runtimeController.installPluginFromBridge(trimmed, enabled = true) }
-            _pluginsBusyName.value = null
-            res.onSuccess { act ->
-                if (act.missingPnpm) {
-                    val msg = t(
-                        "容器内未安装 pnpm，请先点击上方「安装 pnpm」后再安装第三方/按需插件",
-                        "pnpm is not installed in the container. Tap 'Install pnpm' above first."
-                    )
-                    _pluginsError.value = msg
-                    banner(msg)
-                    onCompleted(false)
-                } else if (act.ok) {
-                    if (act.restartRequired) {
-                        _pluginsRestartRequired.value = true
-                    }
-                    banner(
-                        if (act.restartRequired) {
-                            t("插件 ${act.name ?: trimmed} 已安装，重启运行环境后生效", "Installed ${act.name ?: trimmed}. Restart runtime to apply.")
-                        } else {
-                            t("插件 ${act.name ?: trimmed} 已安装", "Installed ${act.name ?: trimmed}")
-                        },
-                        if (act.restartRequired) BannerAction.RESTART_RUNTIME else null
-                    )
-                    refreshPlugins()
-                    onCompleted(true)
-                } else {
-                    val msg = act.diagnostic ?: t("安装失败（${act.application}）", "Install failed (${act.application})")
-                    _pluginsError.value = msg
-                    banner(msg)
-                    onCompleted(false)
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: t("安装插件失败", "Failed to install plugin")
-                _pluginsError.value = msg
-                banner(msg)
-                onCompleted(false)
+            val completedOk = try {
+                installPluginWithAutoPnpmChain(trimmed)
+            } finally {
+                _pluginsBusyName.value = null
             }
+            onCompleted(completedOk)
         }
     }
 
+    /**
+     * Installs [trimmed] via the bridge; if the bridge reports [PluginActionResult.missingPnpm]
+     * (fresh container, no prior manual pnpm install), automatically prepares pnpm once via the
+     * shared [installPnpmCore] helper and retries the install exactly once. Caller is responsible
+     * for keeping [_pluginsBusyName] set for the whole chain so the UI stays disabled throughout.
+     */
+    private suspend fun installPluginWithAutoPnpmChain(trimmed: String): Boolean {
+        val firstRes = runCatching { runtimeController.installPluginFromBridge(trimmed, enabled = true) }
+        val firstErr = firstRes.exceptionOrNull()
+        if (firstErr != null) {
+            val msg = firstErr.message ?: t("安装插件失败", "Failed to install plugin")
+            _pluginsError.value = msg
+            banner(msg)
+            return false
+        }
+        val firstAct = firstRes.getOrThrow()
+        if (!firstAct.missingPnpm) {
+            return applyPluginInstallResult(firstAct, trimmed)
+        }
+
+        banner(
+            t(
+                "首次安装外部插件：正在联网准备插件安装工具 pnpm（约需 1 分钟）…",
+                "Installing an external plugin for the first time: preparing pnpm over the network (about 1 minute)…"
+            )
+        )
+        val pnpmRes = runCatching { installPnpmCore() }
+        val pnpmAct = pnpmRes.getOrNull()
+        if (pnpmRes.isFailure || pnpmAct?.ok != true) {
+            val diagnostic = pnpmAct?.diagnostic ?: pnpmRes.exceptionOrNull()?.message
+            val msg = t(
+                "准备 pnpm 失败，插件未安装" + (diagnostic?.let { "：$it" } ?: ""),
+                "Failed to prepare pnpm, plugin was not installed" + (diagnostic?.let { ": $it" } ?: "")
+            )
+            _pluginsError.value = msg
+            banner(msg)
+            return false
+        }
+        // Refresh plugin snapshot right away so pnpmAvailable flips true even if the retry fails.
+        refreshPlugins()
+
+        val retryRes = runCatching { runtimeController.installPluginFromBridge(trimmed, enabled = true) }
+        val retryErr = retryRes.exceptionOrNull()
+        if (retryErr != null) {
+            val msg = retryErr.message ?: t("安装插件失败", "Failed to install plugin")
+            _pluginsError.value = msg
+            banner(msg)
+            return false
+        }
+        return applyPluginInstallResult(retryRes.getOrThrow(), trimmed)
+    }
+
+    private fun applyPluginInstallResult(act: PluginActionResult, trimmed: String): Boolean {
+        if (act.missingPnpm) {
+            val msg = t(
+                "容器内未安装 pnpm，请先点击上方「安装 pnpm」后再安装第三方/按需插件",
+                "pnpm is not installed in the container. Tap 'Install pnpm' above first."
+            )
+            _pluginsError.value = msg
+            banner(msg)
+            return false
+        }
+        if (!act.ok) {
+            val msg = act.diagnostic ?: t("安装失败（${act.application}）", "Install failed (${act.application})")
+            _pluginsError.value = msg
+            banner(msg)
+            return false
+        }
+        if (act.restartRequired) {
+            _pluginsRestartRequired.value = true
+        }
+        banner(
+            if (act.restartRequired) {
+                t("插件 ${act.name ?: trimmed} 已安装，重启运行环境后生效", "Installed ${act.name ?: trimmed}. Restart runtime to apply.")
+            } else {
+                t("插件 ${act.name ?: trimmed} 已安装", "Installed ${act.name ?: trimmed}")
+            },
+            if (act.restartRequired) BannerAction.RESTART_RUNTIME else null
+        )
+        refreshPlugins()
+        return true
+    }
+
     fun removePlugin(name: String) {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, name)) return
         scope.launch {
-            _pluginsBusyName.value = name
             _pluginsError.value = null
-            val res = runCatching { runtimeController.removePluginFromBridge(name) }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { runtimeController.removePluginFromBridge(name) }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     if (act.restartRequired) {
@@ -1453,14 +1514,19 @@ class RuntimeSessionCoordinator(
         }
     }
 
+    /** Shared, UI-side-effect-free suspend helper: runs the bridge's pnpm install. */
+    private suspend fun installPnpmCore(): PluginActionResult = runtimeController.installPnpmFromBridge()
+
     fun installPnpm() {
-        if (_pluginsBusyName.value != null) return
+        if (!_pluginsBusyName.compareAndSet(null, "__pnpm__")) return
         scope.launch {
-            _pluginsBusyName.value = "__pnpm__"
             _pluginsError.value = null
             banner(t("正在容器内安装 pnpm，请稍候…", "Installing pnpm inside container…"))
-            val res = runCatching { runtimeController.installPnpmFromBridge() }
-            _pluginsBusyName.value = null
+            val res = try {
+                runCatching { installPnpmCore() }
+            } finally {
+                _pluginsBusyName.value = null
+            }
             res.onSuccess { act ->
                 if (act.ok) {
                     banner(t("pnpm 安装完成，现在可以安装按需/第三方插件", "pnpm installed. You can now install plugins."))

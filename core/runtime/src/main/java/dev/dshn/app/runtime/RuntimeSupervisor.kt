@@ -26,6 +26,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
@@ -283,7 +286,11 @@ class RuntimeSupervisor(
             updateState(RuntimeLifecycleState.STARTING, "Waiting for ACP initialize handshake...")
             val init = client.initialize(timeoutMs = 60_000)
             val caps = client.agentCapabilities
-            appendLog("[acp] initialize ok: ${init["agentInfo"] ?: init} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
+            // agentInfo.version is a label hard-coded in DSH's dsh-acp ("0.0.1"), not the DSH
+            // or protocol version; log the negotiated protocol and the installed DSH instead so it isn't misread.
+            val agentName = runCatching { init["agentInfo"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
+            val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
+            appendLog("[acp] initialize ok: agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
         } catch (t: Throwable) {
             appendLog("[acp] initialize failed: ${t.message}")
             doStopLocked("ACP initialize failed: ${t.message}")
@@ -417,15 +424,64 @@ class RuntimeSupervisor(
 
     private fun cleanupProcessHandles() {
         liveAcpSessions.clear()
-        runCatching { acpClient?.close() }
-        acpClient = null
         val p = process
         process = null
+        val client = acpClient
+        acpClient = null
+        // Terminate child process tree FIRST so stdout pipe hits EOF immediately and never blocks close().
         if (p != null) {
+            val hostPid = extractHostPid(p)?.toInt()
+            if (hostPid != null && hostPid > 0) {
+                killProcessTree(hostPid)
+            }
             runCatching { p.destroy() }
             if (p.isAlive) runCatching { p.destroyForcibly() }
+            runCatching { p.outputStream.close() }
+            runCatching { p.inputStream.close() }
+            runCatching { p.errorStream.close() }
         }
+        runCatching { client?.close() }
         if (pidFile.exists()) runCatching { pidFile.delete() }
+    }
+
+    private fun killProcessTree(rootPid: Int) {
+        if (rootPid <= 0 || rootPid == AndroidProcess.myPid()) return
+        val children = findDescendantPids(rootPid)
+        for (childPid in children.asReversed()) {
+            if (childPid != AndroidProcess.myPid()) {
+                runCatching { Os.kill(childPid, OsConstants.SIGKILL) }
+            }
+        }
+        runCatching { Os.kill(rootPid, OsConstants.SIGKILL) }
+    }
+
+    private fun findDescendantPids(rootPid: Int): List<Int> {
+        val procDir = File("/proc")
+        val childrenByParent = HashMap<Int, MutableList<Int>>()
+        val entries = procDir.listFiles() ?: return emptyList()
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            val stat = runCatching { File(entry, "stat").readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            val closeParen = stat.lastIndexOf(')')
+            if (closeParen < 0 || closeParen + 2 >= stat.length) continue
+            val fields = stat.substring(closeParen + 2).trim().split(' ')
+            val ppid = fields.getOrNull(1)?.toIntOrNull() ?: continue
+            childrenByParent.getOrPut(ppid) { mutableListOf() }.add(pid)
+        }
+        val result = ArrayList<Int>()
+        val queue = ArrayDeque<Int>()
+        queue.add(rootPid)
+        val visited = HashSet<Int>().apply { add(rootPid) }
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            for (c in childrenByParent[cur].orEmpty()) {
+                if (visited.add(c)) {
+                    result.add(c)
+                    queue.add(c)
+                }
+            }
+        }
+        return result
     }
 
     private suspend fun handleAcpPermission(req: PermissionRequest): PermissionOutcome {

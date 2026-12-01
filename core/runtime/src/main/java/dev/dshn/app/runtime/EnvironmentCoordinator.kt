@@ -30,6 +30,33 @@ internal fun shouldAutoStartAfterBundledInstall(
 ): Boolean = (wasRunning || autoStartIfReady || onboardingCompleted) && hasApiKey && !runtimeAlreadyUsable
 
 /**
+ * Decides whether the bundled (APK-shipped) runtime archive should be (re-)installed over
+ * whatever is currently on disk.
+ *
+ * - Always true when the rootfs isn't fully installed yet (first install).
+ * - Always false when there is no bundled target to install against (blank [targetBundleVersion]).
+ * - Never auto-downgrades: if the user already upgraded DSH online (via
+ *   [EnvManager.upgradeDshToVersion]), [installedDshVersion] (persisted in the on-device
+ *   `env-manifest.json`'s `dshVersion` field) can be strictly newer than what this APK bundles
+ *   ([bundledDshVersion]); in that case the bundled env is left alone.
+ * - Otherwise, a blank/missing [currentBundledEnvVersion] (manifests written by pre-6d23ec1
+ *   installs, before this field existed) is treated as "outdated", not "up to date" - so it no
+ *   longer silently defeats the version comparison below.
+ */
+internal fun needsBundledEnvUpgrade(
+    rootfsReady: Boolean,
+    currentBundledEnvVersion: String,
+    targetBundleVersion: String,
+    installedDshVersion: String,
+    bundledDshVersion: String
+): Boolean {
+    if (!rootfsReady) return true
+    if (targetBundleVersion.isBlank()) return false
+    if (EnvManager.compareDshVersions(installedDshVersion, bundledDshVersion) > 0) return false
+    return currentBundledEnvVersion != targetBundleVersion
+}
+
+/**
  * Shared coordinator managing container rootfs assets, bundled runtime installation,
  * snapshots/restores, self-tests, and DSH upgrades across Setup, Chat, Terminal, and Settings.
  */
@@ -115,15 +142,21 @@ class EnvironmentCoordinator(
         val bundled = _bundledEnvManifest.value ?: envManager.loadBundledManifest().also {
             _bundledEnvManifest.value = it
         }
+        // Keep calling ensureRuntimeAssets() unconditionally (not deferred until after the upgrade
+        // decision): it also keeps the staged dshn-bridge.patch.yml filtered down to entries that
+        // actually exist in whatever DSH tree is currently on disk (see EnvManager.ensureRuntimeAssets).
         val currentManifest = envManager.ensureRuntimeAssets()
         _envManifest.value = currentManifest
         scope.launch(Dispatchers.IO) {
             _snapshots.value = envManager.listSnapshots()
         }
-        val needsBundledInstall = bundled != null && (
-            !envManager.isRootfsReady() ||
-                (currentManifest.bundledEnvVersion.isNotBlank() && currentManifest.bundledEnvVersion != bundled.bundleVersion)
-            )
+        val needsBundledInstall = bundled != null && needsBundledEnvUpgrade(
+            rootfsReady = envManager.isRootfsReady(),
+            currentBundledEnvVersion = currentManifest.bundledEnvVersion,
+            targetBundleVersion = bundled.bundleVersion,
+            installedDshVersion = currentManifest.dshVersion,
+            bundledDshVersion = bundled.dshVersion
+        )
         if (needsBundledInstall) {
             installBundledEnvironmentInternal(reinstall = currentManifest.rootfsReady, autoStartIfReady = !setupRequired)
         } else if ((!setupRequired || settingsStore.current().onboardingCompleted) &&

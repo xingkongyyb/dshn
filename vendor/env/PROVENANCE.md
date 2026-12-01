@@ -1,6 +1,6 @@
 # DSHN Bundled Runtime Environment Provenance
 
-> Built: 2026-11-19 · Bundle Version: `0.3.1-u24.04.5-n24.22.3-dsh0.2.2-rc.5-acp-glibc` · Architecture: `linux/arm64` (`arm64-v8a`)
+> Built: 2026-12-01 · Bundle Version: `0.3.2-u24.04.5-n24.22.3-dsh0.2.2-rc.5-pnpm10.34.9-acp-glibc` · Architecture: `linux/arm64` (`arm64-v8a`)
 
 All runtime archives embedded under `app/src/main/assets/env/` are sourced from official upstream releases, verified against official SHA-256 checksums, and streamed/verified again on-device during installation (`EnvManager.installBundledEnvironment` + `TarGzExtractor`).
 
@@ -11,7 +11,14 @@ All runtime archives embedded under `app/src/main/assets/env/` are sourced from 
 | **Ubuntu Base Rootfs** | `24.04.5` (`noble`, `arm64`) | `https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz` | 28.55 MB (`29,936,675` B) | `a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2` |
 | **Node.js LTS (Krypton)** | `v24.22.3` (`linux-arm64`) | `https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz` | 55.36 MB (`58,051,304` B) | `261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8` |
 | **DeepSeek Harness (ACP Slim)** | `@deepseek-ai/dsh@0.2.2-rc.5` (`linux-arm64`, `glibc`) | `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.2-rc.5.tgz` (`npm install --os=linux --cpu=arm64 --libc=glibc --omit=dev`) | 30.74 MB (`32,233,018` B) | `54c9cb4a8603e1b3d67fd09c0003f5a2b220b56633780a12c6902eb1ae891a40` |
+| **pnpm (Plugin Package Manager)** | `pnpm@10.34.9` (pure JS, verbatim npm tarball) | `https://registry.npmjs.org/pnpm/-/pnpm-10.34.9.tgz` (`sha512-9JtajqD97bRLs8DB1ldQkqU8KVDZW3rRXfEfF5dId6LeOgHAfpNOmyjOcW5RwJqUlixzBtCb4uHksYqMh2L9Mg==` = registry `dist.integrity`) | 4.67 MB (`4,895,615` B) | `7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f` |
 | **Mozilla Root CA Bundle** | Node.js `tls.rootCertificates` (120 CAs) | Exported from official Node.js root trust store | 0.17 MB (`179,722` B) | `30b7a0242d363aa77faa2b2bb71f802c7890765e3350f8a566c4fccf4b7ad4f2` |
+
+## Reproducible Env Asset Scripts
+- `scripts/env/prepare-dsh-stage.mjs`: downloads `@deepseek-ai/dsh` from npm with integrity verification and stages `linux/arm64/glibc` production dependencies.
+- `scripts/env/build-dsh-slim.mjs`: deterministically prunes desktop/web/non-arm64 assets and builds the reproducible ACP slim tarball.
+- `scripts/env/fetch-npm-tool.mjs`: fetches verbatim `pnpm@10.34.9` with registry SHA-512 verification.
+- `scripts/env/verify-env-assets.mjs`: verifies every archive in `app/src/main/assets/env/bundle-manifest.json` against on-disk `.bin` size and SHA-256.
 
 ## Packaging, Trimming & Security Notes
 - **Upstream archive integrity & optional startup fast-path**: The bundled `@deepseek-ai/dsh@0.2.2-rc.5` archive files and `package.json` are shipped verbatim without source patches. All DSHN functional integrations (chat, history, plugins, context inspector, MCP device bridge) stay strictly outside DSH source via ACP, insert-only `--patch`, and MCP. At container startup, `EnvManager.applyDshProfileResolutionOptimization()` optionally applies 1 idempotent, MIT-licensed DSH Sugar boot optimization to `@deepseek-ai/dsh-app-boot` (automatically skipped if upstream layout changes).
