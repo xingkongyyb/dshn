@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -162,9 +163,10 @@ internal fun DeviceLabRootCard(
         }
 
         Text("B. Root 安全隔离与灾难拦截验证（应返回 [POLICY_BLOCKED]）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        val pkg = LocalContext.current.packageName
         val rootBlockedPresets = listOf(
             "rm -rf /" to listOf("rm", "-rf", "/"),
-            "cat .../secrets.enc" to listOf("cat", "/data/data/dev.dshn.app/files/security/secrets.enc"),
+            "cat .../secrets.enc" to listOf("cat", "/data/data/$pkg/files/security/secrets.enc"),
             "sh -c id" to listOf("sh", "-c", "id")
         )
         FlowRow(

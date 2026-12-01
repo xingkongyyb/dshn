@@ -55,7 +55,8 @@ data class DeepSeekAccountUiState(
 class DeepSeekAccountManager(
     private val settingsStore: SettingsStore,
     private val statusBannerBus: StatusBannerBus,
-    private val client: DeepSeekAccountClient = DeepSeekAccountClient()
+    private val client: DeepSeekAccountClient = DeepSeekAccountClient(),
+    private val callbackScheme: String = "dshn"
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -503,8 +504,9 @@ class DeepSeekAccountManager(
         }
         val returnBtn = if (isZh) "返回 DSHN" else "Return to DSHN"
         val escapedDetail = htmlEscape(subtitle)
+        val callbackUri = "$callbackScheme://deepseek-account/done"
         val autoRedirect = if (success) {
-            "<script>setTimeout(function(){ window.location.href = 'dshn://deepseek-account/done'; }, 350);</script>"
+            "<script>setTimeout(function(){ window.location.href = '$callbackUri'; }, 350);</script>"
         } else {
             ""
         }
@@ -534,7 +536,7 @@ class DeepSeekAccountManager(
               <div class="card">
                 <h1>$title</h1>
                 <p>$escapedDetail</p>
-                <a class="btn" href="dshn://deepseek-account/done">$returnBtn</a>
+                <a class="btn" href="$callbackUri">$returnBtn</a>
                 $secondaryLink
               </div>
             </body>

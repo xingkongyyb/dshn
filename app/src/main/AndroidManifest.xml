@@ -46,7 +46,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="dshn"
+                    android:scheme="${dshnDeepLinkScheme}"
                     android:host="deepseek-account" />
             </intent-filter>
         </activity>

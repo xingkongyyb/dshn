@@ -37,6 +37,7 @@ object RootCommandPolicy {
 
     private val PROTECTED_DSHN_PATH_MARKERS = listOf(
         "dev.dshn.app/files/security",
+        "dev.dshn.app.alpha/files/security",
         "secrets.enc",
         "adb_identity.enc",
         "audit.jsonl"

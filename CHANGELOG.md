@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0-alpha.1 (2026-12-01, preview/dsh-0.2.3-alpha.3 · DSH 0.2.3-alpha.3)
+
+### Changed — Side-by-Side Co-installation, Independent Signing & Version Re-numbering
+- **Co-installable Alpha Package**: changed `applicationId` to `dev.dshn.app.alpha`, app name to `DSHN Alpha`, Accessibility Service label to `DSHN Alpha Device Bridge`, adaptive icon background to violet gradient (`#9B6DFF` → `#5B21B6`), and OAuth callback deep-link scheme to `dshn-alpha://deepseek-account`, allowing side-by-side installation and concurrent execution with `DSHN` RC (`dev.dshn.app`, `dshn://`).
+- **Independent Alpha Signing**: added dedicated `alphaRelease` signing config (`DSHN_ALPHA_*`, separate RSA-4096 keypair from RC's `DSHN_RC_*`).
+- **Re-numbered Version**: `versionName = 0.5.0-alpha.1`, `versionCode = 50001` (`0.5.x` Alpha track, disjoint from `0.4.x` RC `400xx`).
+- **Co-install Security Hardening**: `RootCommandPolicy` hard-blocks secret paths for both `dev.dshn.app/files/security` and `dev.dshn.app.alpha/files/security`; removed hardcoded package names in `SetupSharedComponents` and `DeviceLabCards`.
+
+### Added & Optimized
+- **Local Loopback Third-Party API Handshake & Android 16 Fixes**: cleartext loopback `network_security_config.xml`, automatic `https->http` fallback, `NO_PROXY`, Android 16 live-key IME deduplication, session attachment isolation, and plugin CAS locks.
+- **O1–O5 Performance Optimizations**: Streamable HTTP Device Bridge MCP (eliminating resident relay subprocess), Rust native POSIX PTY, row-virtualized & frame-coalesced terminal viewport, parallel cold-start + lazy DI + `apkFingerprint` asset fast-path, and row-virtualized `PluginsScreen`.
+
 ## 0.4.0-preview.2 (2026-11-30, preview/dsh-0.2.3-alpha.3)
 
 ### Changed — Chat screen redesign
