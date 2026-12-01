@@ -258,6 +258,12 @@ class RuntimeController(
         requireService().sendPrompt(requestId, sessionId, text)
     }
 
+    suspend fun sendPromptBlocks(requestId: String, sessionId: String, blocksJson: String) = withContext(Dispatchers.IO) {
+        val xferDir = java.io.File(context.filesDir, "runtime/ipc-xfer").apply { mkdirs() }
+        val encoded = LargePayloadXfer.encode(xferDir, "prompt", blocksJson)
+        requireService().sendPromptBlocks(requestId, sessionId, encoded)
+    }
+
     suspend fun cancelPrompt(sessionId: String) = withContext(Dispatchers.IO) {
         service?.cancelPrompt(sessionId)
     }

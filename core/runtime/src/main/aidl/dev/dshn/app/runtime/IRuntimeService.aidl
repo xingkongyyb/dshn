@@ -30,6 +30,7 @@ interface IRuntimeService {
     String syncProvidersFromBridge(String providersJson);
 
     void sendPrompt(String requestId, String sessionId, String text);
+    void sendPromptBlocks(String requestId, String sessionId, String blocksPayload);
     void cancelPrompt(String sessionId);
     void replyPermission(String requestId, String optionId, boolean cancelled);
     void replyQuestion(String requestId, String answersJson, boolean cancelled);

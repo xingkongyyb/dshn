@@ -1,6 +1,12 @@
 package dev.dshn.feature.chat
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,21 +44,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.runtime.EnvInstallProgress
+import dev.dshn.app.runtime.ImageAttachmentProcessor
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
+import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
-import dev.dshn.core.ui.StatusDot
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,7 +100,13 @@ fun ChatScreen(
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
     val activeCwd by vm.activeCwd.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val pendingImages by vm.pendingImages.collectAsStateWithLifecycle()
+    val attachingImage by vm.attachingImage.collectAsStateWithLifecycle()
+    val pendingFiles by vm.pendingFiles.collectAsStateWithLifecycle()
+    val attachingFile by vm.attachingFile.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val isZh = LocalIsZh.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
@@ -102,12 +115,89 @@ fun ChatScreen(
     var showDirDialog by remember { mutableStateOf(false) }
     var pendingEditDraft by remember { mutableStateOf<String?>(null) }
     var scrollToBottomNonce by remember { mutableIntStateOf(0) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    // Saveable: the camera app often runs while our activity is recreated, and the photo must still attach.
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val remainingImageSlots = (ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT - pendingImages.size).coerceAtLeast(0)
+
+    val albumMultiPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxOf(remainingImageSlots, 2))
+    ) { uris ->
+        if (uris.isNotEmpty()) vm.attachImagesFromUris(context, uris)
+    }
+    val albumSinglePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) vm.attachImagesFromUris(context, listOf(uri))
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        val path = pendingCameraPath
+        pendingCameraUri = null
+        pendingCameraPath = null
+        if (success && uri != null) {
+            vm.attachImagesFromUris(context, listOf(uri))
+        } else if (path != null) {
+            // Cancelled capture: the camera app may already have created an empty file.
+            File(path).delete()
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) vm.attachFilesFromUris(context, uris)
+    }
+
+    fun launchAlbumPicker() {
+        if (remainingImageSlots <= 0) {
+            vm.showNotice(
+                "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
+                "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
+            )
+            return
+        }
+        if (remainingImageSlots == 1) {
+            albumSinglePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            albumMultiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
+
+    fun launchCameraCapture() {
+        if (remainingImageSlots <= 0) {
+            vm.showNotice(
+                "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
+                "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
+            )
+            return
+        }
+        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        // Photos are read into the attachment right after capture; drop leftovers older than a day.
+        val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+        val file = File(dir, "dshn-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCameraUri = uri
+        pendingCameraPath = file.absolutePath
+        try {
+            cameraLauncher.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            pendingCameraUri = null
+            pendingCameraPath = null
+            vm.showNotice("没有找到可用的相机应用", "No camera app available")
+        }
+    }
 
     LaunchedEffect(sessionId) {
         val prev = lastDraftSessionId
         if (prev != null && prev != sessionId) {
             if (input.isEmpty()) draftsBySession.remove(prev) else draftsBySession[prev] = input
             input = sessionId?.let { draftsBySession[it] }.orEmpty()
+            vm.onActiveSessionChanged(prev, sessionId)
         }
         lastDraftSessionId = sessionId
     }
@@ -181,14 +271,17 @@ fun ChatScreen(
                         }
                     },
                     title = {
-                        ChatTitle(
-                            title = title,
+                        ModelStatusPill(
                             runtimeState = runtimeStatus.state,
                             streaming = streaming,
-                            sessionBusy = sessionBusy,
                             hasModelCredential = hasAnyCredential,
                             fastChatReady = fastChatReady,
-                            configOptions = configOptions
+                            configOptions = configOptions,
+                            onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
+                            onOpenModelSettings = onOpenModelSettings,
+                            readOnly = readOnly,
+                            sessionBusy = sessionBusy,
+                            onRetryAttach = { vm.startRuntimeAndAttach() }
                         )
                     },
                     actions = {
@@ -273,8 +366,15 @@ fun ChatScreen(
                     onHeight = onComposerHeight,
                     value = input,
                     onValueChange = { input = it },
+                    pendingImages = pendingImages,
+                    attachingImage = attachingImage,
+                    pendingFiles = pendingFiles,
+                    attachingFile = attachingFile,
+                    onOpenAttachSheet = { showAttachSheet = true },
+                    onRemoveImage = { vm.removePendingImage(it) },
+                    onRemoveFile = { vm.removePendingFile(it) },
                     enabled = !readOnly,
-                    canSend = canChat && input.isNotBlank(),
+                    canSend = canChat && (input.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()),
                     streaming = streaming,
                     readOnly = readOnly,
                     sessionAttached = sessionAttached,
@@ -295,7 +395,7 @@ fun ChatScreen(
                     onSetOption = { id, value, onResult -> vm.setConfigOption(id, value, onResult) },
                     configKey = sessionId,
                     onSend = {
-                        if (vm.sendPromptOrCommand(input)) {
+                        if (vm.sendPromptOrCommand(input, pendingImages, pendingFiles, isZh = isZh)) {
                             input = ""
                             sessionId?.let { draftsBySession.remove(it) }
                             scrollToBottomNonce++
@@ -305,6 +405,15 @@ fun ChatScreen(
                 )
             }
         }
+    }
+
+    if (showAttachSheet) {
+        AttachSheet(
+            onDismiss = { showAttachSheet = false },
+            onPickAlbum = { showAttachSheet = false; launchAlbumPicker() },
+            onPickCamera = { showAttachSheet = false; launchCameraCapture() },
+            onPickFile = { showAttachSheet = false; filePicker.launch(arrayOf("*/*")) }
+        )
     }
 
     if (showDirDialog) {
@@ -333,43 +442,6 @@ fun ChatScreen(
             },
             onDismiss = { pendingEditDraft = null }
         )
-    }
-}
-
-@Composable
-private fun ChatTitle(
-    title: String,
-    runtimeState: RuntimeLifecycleState,
-    streaming: Boolean,
-    sessionBusy: Boolean,
-    hasModelCredential: Boolean,
-    fastChatReady: Boolean,
-    configOptions: List<AcpConfigOption>
-) {
-    val (stateText, tone) = when {
-        !hasModelCredential -> tr("未配置模型凭证", "No model access") to PillTone.WARNING
-        streaming -> tr("正在回复…", "Responding…") to PillTone.INFO
-        fastChatReady && runtimeState == RuntimeLifecycleState.STARTING ->
-            tr("极速直连就绪 · 容器启动中", "Fast chat ready · starting container") to PillTone.SUCCESS
-        fastChatReady ->
-            tr("极速直连就绪", "Fast chat ready") to PillTone.SUCCESS
-        sessionBusy -> tr("正在加载…", "Loading…") to PillTone.INFO
-        else -> runtimeStateLabel(runtimeState)
-    }
-    val model = configOptions.firstOrNull { optionKind(it) == "model" }?.let { currentChoiceName(it) }
-    Column {
-        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(tone, size = 7.dp, pulsing = streaming || sessionBusy || runtimeState == RuntimeLifecycleState.STARTING)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (model.isNullOrBlank()) stateText else "$stateText · $model",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 

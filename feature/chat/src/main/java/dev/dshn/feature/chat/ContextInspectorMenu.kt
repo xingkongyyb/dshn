@@ -86,7 +86,9 @@ internal fun ContextUsageMenuChip(
     loading: Boolean,
     error: String?,
     onInspect: () -> Unit,
-    onCopy: (label: String, text: String) -> Unit
+    onCopy: (label: String, text: String) -> Unit,
+    /** False on narrow composers: show only the ring (the exact percentage is in the popup). */
+    showPercent: Boolean = true
 ) {
     var expanded by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -114,22 +116,28 @@ internal fun ContextUsageMenuChip(
             modifier = Modifier.testTag("context_usage_chip")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // A visible track makes the ring read as a usage gauge rather than a loading spinner,
+                // which matters when the percentage text is hidden on narrow screens.
                 CircularProgressIndicator(
                     progress = { fraction },
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                     strokeWidth = 2.5.dp,
                     color = ringColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    trackColor = MaterialTheme.colorScheme.outlineVariant
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    "${(fraction * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (showPercent) {
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 

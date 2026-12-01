@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Camera capture target for the attach sheet (P3 of the DSHN redesign): a cache-only dir.
+         No CAMERA permission is used; the system camera app writes here via a granted Uri. -->
+    <cache-path name="camera" path="camera/" />
+</paths>

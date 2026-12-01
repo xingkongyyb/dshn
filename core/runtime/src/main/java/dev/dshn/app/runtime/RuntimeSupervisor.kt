@@ -11,6 +11,7 @@ import dev.dshn.app.acp.AcpException
 import dev.dshn.app.acp.McpServerConfig
 import dev.dshn.app.acp.PermissionOutcome
 import dev.dshn.app.acp.PermissionRequest
+import dev.dshn.app.acp.PromptBlock
 import dev.dshn.app.acp.SessionUpdate
 import dev.dshn.app.data.SettingsStore
 import kotlinx.coroutines.CompletableDeferred
@@ -27,6 +28,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -652,6 +654,44 @@ class RuntimeSupervisor(
     }
 
     fun sendPromptAsync(requestId: String, sessionId: String, text: String) {
+        sendPromptBlocksListAsync(requestId, sessionId, listOf(PromptBlock.Text(text)))
+    }
+
+    fun sendPromptBlocksAsync(requestId: String, sessionId: String, encodedBlocksPayload: String) {
+        val raw = runCatching { LargePayloadXfer.decode(encodedBlocksPayload) }.getOrDefault(encodedBlocksPayload)
+        val blocks = parsePromptBlocksJson(raw)
+        if (blocks.isEmpty()) {
+            sink.onPromptCompleted(requestId, sessionId, null, "Empty prompt blocks")
+            return
+        }
+        sendPromptBlocksListAsync(requestId, sessionId, blocks)
+    }
+
+    private fun parsePromptBlocksJson(raw: String): List<PromptBlock> {
+        val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            when (obj["type"]?.jsonPrimitive?.contentOrNull) {
+                "text" -> {
+                    val t = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (t.isNotEmpty()) PromptBlock.Text(t) else null
+                }
+                "image" -> {
+                    val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val data = obj["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (mime.isNotBlank() && data.isNotBlank()) PromptBlock.Image(mime, data) else null
+                }
+                "resource_link" -> {
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val uri = obj["uri"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (uri.isNotBlank()) PromptBlock.ResourceLink(name.ifBlank { uri }, uri) else null
+                }
+                else -> null
+            }
+        }
+    }
+
+    private fun sendPromptBlocksListAsync(requestId: String, sessionId: String, blocks: List<PromptBlock>) {
         scope.launch(Dispatchers.IO) {
             val c = acpClient
             if (c == null || c.isClosed) {
@@ -661,7 +701,7 @@ class RuntimeSupervisor(
             activePrompts[requestId] = sessionId
             updateWakeLock()
             try {
-                val res = c.prompt(sessionId, text)
+                val res = c.prompt(sessionId, blocks)
                 sink.onPromptCompleted(requestId, sessionId, res.stopReason, null)
             } catch (t: Throwable) {
                 val rawMsg = t.message ?: "Prompt failed"
@@ -870,6 +910,8 @@ class RuntimeSupervisor(
             put("sessionId", u.sessionId)
             if (u.messageId != null) put("messageId", u.messageId)
             put("text", u.text)
+            if (u.imageMimeType != null) put("imageMimeType", u.imageMimeType)
+            if (u.imageBase64 != null) put("imageBase64", u.imageBase64)
         }.toString()
         is SessionUpdate.AgentThoughtChunk -> buildJsonObject {
             put("type", "agent_thought_chunk")

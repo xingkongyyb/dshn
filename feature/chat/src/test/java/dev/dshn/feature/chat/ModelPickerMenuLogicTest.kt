@@ -2,6 +2,7 @@ package dev.dshn.feature.chat
 
 import dev.dshn.app.acp.AcpConfigChoice
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.runtime.RuntimeLifecycleState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -89,5 +90,57 @@ class ModelPickerMenuLogicTest {
         assertFalse(modelMenuLayout(900, 400, 1f).twoPane)
         // Tiny screen: the menu never gets wider than the screen minus margins.
         assertEquals(296f, modelMenuLayout(320, 640, 1f).listWidth.value, 0.01f)
+    }
+
+    @Test
+    fun composerChipRowAvailableWidthSubtractsComposerChrome() {
+        // Composer chrome (outer Surface + inner Column padding) consumes 44dp either side.
+        assertEquals(316, composerChipRowAvailableWidthDp(360))
+        assertEquals(349, composerChipRowAvailableWidthDp(393))
+        assertEquals(367, composerChipRowAvailableWidthDp(411))
+    }
+
+    @Test
+    fun modelPillFallbackHandlesReadOnlyStoppingAndDisconnectedStates() {
+        assertEquals(
+            ModelPillFallbackKind.READ_ONLY,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = true,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.STOPPING,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.STOPPING,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.SESSION_DISCONNECTED,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = false
+            )
+        )
+        assertEquals(
+            ModelPillFallbackKind.STARTING,
+            resolveModelPillFallback(
+                runtimeState = RuntimeLifecycleState.HEALTHY,
+                hasModelCredential = true,
+                fastChatReady = false,
+                readOnly = false,
+                sessionBusy = true
+            )
+        )
     }
 }

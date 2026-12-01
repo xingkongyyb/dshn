@@ -158,6 +158,10 @@ class RuntimeService : Service(), RuntimeEventSink {
             supervisor.sendPromptAsync(requestId.orEmpty(), sessionId.orEmpty(), text.orEmpty())
         }
 
+        override fun sendPromptBlocks(requestId: String?, sessionId: String?, blocksPayload: String?) {
+            supervisor.sendPromptBlocksAsync(requestId.orEmpty(), sessionId.orEmpty(), blocksPayload.orEmpty())
+        }
+
         override fun cancelPrompt(sessionId: String?) {
             supervisor.cancelPrompt(sessionId.orEmpty())
         }

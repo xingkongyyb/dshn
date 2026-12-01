@@ -1,35 +1,59 @@
 package dev.dshn.feature.chat
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,10 +61,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
+import dev.dshn.app.runtime.ContainerUploads
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.app.runtime.SlashCommandDescriptor
+import dev.dshn.app.runtime.UiImageAttachment
+import dev.dshn.app.runtime.UiPendingUpload
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.tr
@@ -119,6 +146,13 @@ internal fun Composer(
     onHeight: (Dp) -> Unit,
     value: String,
     onValueChange: (String) -> Unit,
+    pendingImages: List<UiImageAttachment>,
+    attachingImage: Boolean,
+    pendingFiles: List<UiPendingUpload> = emptyList(),
+    attachingFile: Boolean = false,
+    onOpenAttachSheet: () -> Unit = {},
+    onRemoveImage: (String) -> Unit,
+    onRemoveFile: (String) -> Unit = {},
     enabled: Boolean,
     canSend: Boolean,
     streaming: Boolean,
@@ -145,9 +179,16 @@ internal fun Composer(
 ) {
     val semantic = LocalDshnColors.current
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // Below ~400dp (or with large fonts) the toolbar has no room for the percentage text next to
+    // the approval chip, so the context indicator shrinks to its ring; the popup shows the number.
+    val showContextPercent = configuration.screenWidthDp >= 400 && configuration.fontScale <= 1.15f
     Surface(
         modifier = Modifier
             .onSizeChanged { with(density) { onHeight(it.height.toDp() + 16.dp) } }
+            .fillMaxWidth()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = RoundedCornerShape(26.dp),
@@ -156,6 +197,47 @@ internal fun Composer(
         shadowElevation = if (semantic.isDark) 0.dp else 3.dp
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+            // Pending Vision image attachments + container file uploads strip
+            if (pendingImages.isNotEmpty() || attachingImage || pendingFiles.isNotEmpty() || attachingFile) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 4.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (img in pendingImages) {
+                        PendingImageThumb(img = img, onRemove = { onRemoveImage(img.id) })
+                    }
+                    if (attachingImage) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(semantic.subtleBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    for (file in pendingFiles) {
+                        PendingFileChip(file = file, onRemove = { onRemoveFile(file.id) })
+                    }
+                    if (attachingFile) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.subtleBg,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                }
+            }
+
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
@@ -171,7 +253,9 @@ internal fun Composer(
                     Box {
                         if (value.isEmpty()) {
                             Text(
-                                if (readOnly) tr("只读对话，不能发送", "Read-only chat") else tr("给 DSH 发消息，输入 / 使用命令", "Message DSH, or type / for commands"),
+                                if (readOnly) tr("只读对话，不能发送", "Read-only chat")
+                                else if (pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) tr("补充说明，或直接发送附件", "Add a caption, or send the attachments directly")
+                                else tr("给 DSH 发消息，输入 / 使用命令", "Message DSH, or type / for commands"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.outline,
                                 maxLines = 1,
@@ -182,48 +266,69 @@ internal fun Composer(
                     }
                 }
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!readOnly) {
-                        // Keyed by chat so an open menu or a pending switch never carries over to another chat.
+            // One toolbar row: [+ attach] [scrollable approval/other-option/context chips] [send].
+            // Model/effort moved to the top bar's ModelStatusPill.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("composer_action_row"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!readOnly) {
+                    IconButton(
+                        onClick = onOpenAttachSheet,
+                        enabled = enabled && !streaming && !attachingImage && !attachingFile,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_attach_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = tr("添加附件", "Add attachment"),
+                            tint = if (pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                if (!readOnly) {
+                    ComposerChipScroller(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 2.dp, end = 6.dp),
+                        rowTag = "composer_action_chips",
+                        hintTag = "composer_action_chips_scroll_hint"
+                    ) {
+                        ApprovalPolicyMenuChip(
+                            policy = approvalPolicy,
+                            sessionApprovals = sessionApprovals,
+                            sessionAttached = sessionAttached,
+                            onSetPolicy = onSetApprovalPolicy,
+                            onToggleSessionTrustAll = onToggleSessionTrustAll,
+                            onRevokeTool = onRevokeToolApproval,
+                            onClearSessionApprovals = onClearSessionApprovals
+                        )
                         key(configKey) {
                             val groups = groupComposerConfigOptions(configOptions)
-                            groups.model?.let { ModelEffortMenuChip(it, groups.effort, onSetOption) }
                             for (opt in groups.others) {
                                 key(opt.id) { OptionMenuChip(opt, onSetOption) }
                             }
-                            ApprovalPolicyMenuChip(
-                                policy = approvalPolicy,
-                                sessionApprovals = sessionApprovals,
-                                sessionAttached = sessionAttached,
-                                onSetPolicy = onSetApprovalPolicy,
-                                onToggleSessionTrustAll = onToggleSessionTrustAll,
-                                onRevokeTool = onRevokeToolApproval,
-                                onClearSessionApprovals = onClearSessionApprovals
+                        }
+                        if (usageSize > 0L || sessionAttached) {
+                            ContextUsageMenuChip(
+                                used = usageUsed,
+                                size = usageSize,
+                                snapshot = contextInspect,
+                                loading = contextInspectLoading,
+                                error = contextInspectError,
+                                onInspect = onInspectContext,
+                                onCopy = onCopy,
+                                showPercent = showContextPercent
                             )
                         }
                     }
-                }
-                Spacer(Modifier.width(6.dp))
-                if (!readOnly && (usageSize > 0L || sessionAttached)) {
-                    key(configKey) {
-                        ContextUsageMenuChip(
-                            used = usageUsed,
-                            size = usageSize,
-                            snapshot = contextInspect,
-                            loading = contextInspectLoading,
-                            error = contextInspectError,
-                            onInspect = onInspectContext,
-                            onCopy = onCopy
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
                 val sendEnabled = streaming || canSend
                 Surface(
@@ -232,17 +337,153 @@ internal fun Composer(
                     shape = CircleShape,
                     color = if (sendEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(40.dp)
                         .testTag(if (streaming) "chat_stop_button" else "chat_send_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            if (streaming) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
+                            if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                             contentDescription = if (streaming) tr("停止", "Stop") else tr("发送", "Send"),
                             tint = if (sendEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One horizontally scrollable row of composer chips. When the chips are wider than the row, a fade
+ * at the trailing edge hints that more can be scrolled into view (testTag [hintTag]).
+ */
+@Composable
+private fun ComposerChipScroller(
+    modifier: Modifier,
+    rowTag: String,
+    hintTag: String,
+    content: @Composable RowScope.() -> Unit
+) {
+    val semantic = LocalDshnColors.current
+    val scroll = rememberScrollState()
+    val showHint by remember { derivedStateOf { scroll.canScrollForward } }
+    Box(modifier = modifier.height(IntrinsicSize.Min)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scroll)
+                .testTag(rowTag),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            content()
+            // Trailing room so the fade never covers the last chip once it is scrolled into view, and
+            // so the last glyph of a tight-fitting chip (e.g. the context-usage percentage) always has
+            // a few dp of slack before the clip boundary instead of sitting flush against it.
+            Spacer(Modifier.width(if (showHint) 14.dp else 4.dp))
+        }
+        if (showHint) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(20.dp)
+                    .fillMaxHeight()
+                    .testTag(hintTag)
+                    .background(
+                        Brush.horizontalGradient(listOf(semantic.composerBg.copy(alpha = 0f), semantic.composerBg))
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
+    val bmp = remember(img.id) {
+        runCatching {
+            val raw = Base64.decode(img.base64Data, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    Box(modifier = Modifier.size(60.dp)) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
+            modifier = Modifier.size(56.dp).align(Alignment.BottomStart)
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = img.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(56.dp)
+                )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        Surface(
+            onClick = onRemove,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .size(20.dp)
+                .align(Alignment.TopEnd)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, contentDescription = tr("移除图片", "Remove image"), modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+/** A pending container-upload chip: file icon, ellipsized name, formatted size, remove button. */
+@Composable
+private fun PendingFileChip(file: UiPendingUpload, onRemove: () -> Unit) {
+    val semantic = LocalDshnColors.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = semantic.subtleBg,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier.height(44.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Description,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Column(modifier = Modifier.widthIn(max = 120.dp)) {
+                Text(
+                    file.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    ContainerUploads.formatSize(file.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                onClick = onRemove,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(18.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr("移除文件", "Remove file"), modifier = Modifier.size(12.dp))
                 }
             }
         }

@@ -162,6 +162,7 @@ class RuntimeSessionCoordinator(
     private var currentAssistantMsgId: String? = null
     private val streamTextBuf = StringBuilder()
     private val streamThinkBuf = StringBuilder()
+    private val streamImages = mutableListOf<UiImageAttachment>()
     private val streamTools = mutableListOf<UiToolCall>()
     private var streamFlushJob: Job? = null
     private var streamFlushDirty: Boolean = false
@@ -558,7 +559,7 @@ class RuntimeSessionCoordinator(
                     }
                     is RuntimeCallbackEvent.PromptCompleted -> {
                         val hadStreamOutput = ev.sessionId == currentStreamSessionId &&
-                            (streamTextBuf.isNotEmpty() || streamThinkBuf.isNotEmpty() || streamTools.isNotEmpty())
+                            (streamTextBuf.isNotEmpty() || streamThinkBuf.isNotEmpty() || streamTools.isNotEmpty() || streamImages.isNotEmpty())
                         streamingSessions.remove(ev.sessionId)
                         clearPendingForSession(ev.sessionId, cancelOnRuntime = false)
                         if (ev.sessionId == currentStreamSessionId) {
@@ -1588,13 +1589,18 @@ class RuntimeSessionCoordinator(
     // Prompting
     // ------------------------------------------------------------------------------------------
 
-    fun sendPromptOrCommand(input: String, appendUserBubble: Boolean = true): Boolean {
+    fun sendPromptOrCommand(
+        input: String,
+        images: List<UiImageAttachment> = emptyList(),
+        appendUserBubble: Boolean = true,
+        hasContainerFiles: Boolean = false
+    ): Boolean {
         val trimmed = input.trim()
-        if (trimmed.isEmpty() || _streaming.value || _activeSessionReadOnly.value) return false
+        if ((trimmed.isEmpty() && images.isEmpty()) || _streaming.value || _activeSessionReadOnly.value) return false
 
         val hasFastChatApiKey = settingsStore.hasApiKey.value ||
             settingsStore.firstReadyThirdPartyFastChatConfig() != null
-        if (shouldUseFastChatFallback(
+        if (images.isEmpty() && !hasContainerFiles && shouldUseFastChatFallback(
                 runtimeState = runtimeStatus.value.state,
                 hasEverAttachedAcpSession = hasEverAttachedAcpSession,
                 sessionAttached = _sessionAttached.value,
@@ -1650,7 +1656,7 @@ class RuntimeSessionCoordinator(
             return false
         }
 
-        if (trimmed.startsWith("/")) {
+        if (images.isEmpty() && trimmed.startsWith("/")) {
             val cmdName = trimmed.removePrefix("/").substringBefore(' ').trim()
             if (_slashCommands.value.any { it.name == cmdName }) {
                 scope.launch {
@@ -1699,9 +1705,10 @@ class RuntimeSessionCoordinator(
         val trackFastHandoff = fastChatHasLocalTurns
 
         _interruptedTurnBanner.value = null
-        lastSubmittedPromptText = trimmed
+        val displayPrompt = trimmed.ifBlank { if (images.isNotEmpty()) t("请分析这张图片", "Analyze this image") else "" }
+        lastSubmittedPromptText = displayPrompt
         if (appendUserBubble) {
-            appendMessage(UiChatMessage("user-${UUID.randomUUID()}", "user", trimmed))
+            appendMessage(UiChatMessage("user-${UUID.randomUUID()}", "user", displayPrompt, images = images))
         }
         if (priorFastTurns.isNotEmpty()) {
             if (handoffSelection.truncated) {
@@ -1733,6 +1740,7 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = assistantId
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamImages.clear()
         streamTools.clear()
         streamFlushJob?.cancel()
         streamFlushJob = null
@@ -1746,7 +1754,27 @@ class RuntimeSessionCoordinator(
                 check(sid == _activeSessionId.value && _sessionAttached.value) {
                     t("对话已关闭或切换，消息未发送", "The chat was closed or switched; message not sent")
                 }
-                runtimeController.sendPrompt(UUID.randomUUID().toString(), sid, wirePrompt)
+                if (images.isEmpty()) {
+                    runtimeController.sendPrompt(UUID.randomUUID().toString(), sid, wirePrompt)
+                } else {
+                    val effectiveWireText = wirePrompt.ifBlank { displayPrompt }
+                    val blocksJson = kotlinx.serialization.json.buildJsonArray {
+                        for (img in images) {
+                            addJsonObject {
+                                put("type", "image")
+                                put("mimeType", img.mimeType)
+                                put("data", img.base64Data)
+                            }
+                        }
+                        if (effectiveWireText.isNotBlank()) {
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", effectiveWireText)
+                            }
+                        }
+                    }.toString()
+                    runtimeController.sendPromptBlocks(UUID.randomUUID().toString(), sid, blocksJson)
+                }
             }.onFailure { err ->
                 if (inFlightFastChatHandoffSessionId == sid) {
                     inFlightFastChatHandoffSessionId = null
@@ -2137,6 +2165,7 @@ class RuntimeSessionCoordinator(
             currentAssistantMsgId = assistantId
             streamTextBuf.clear()
             streamThinkBuf.clear()
+            streamImages.clear()
             streamTools.clear()
             streamFlushJob?.cancel()
             streamFlushJob = null
@@ -2146,8 +2175,21 @@ class RuntimeSessionCoordinator(
         }
         when (type) {
             "agent_message_chunk" -> {
-                streamTextBuf.append(u["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                scheduleStreamingAssistantSync()
+                val imgB64 = u["imageBase64"]?.jsonPrimitive?.contentOrNull
+                val imgMime = u["imageMimeType"]?.jsonPrimitive?.contentOrNull
+                if (!imgB64.isNullOrBlank() && !imgMime.isNullOrBlank()) {
+                    streamImages.add(
+                        UiImageAttachment(
+                            id = "asst-img-${UUID.randomUUID()}",
+                            mimeType = imgMime,
+                            base64Data = imgB64
+                        )
+                    )
+                    flushStreamingAssistantMessageNow()
+                } else {
+                    streamTextBuf.append(u["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    scheduleStreamingAssistantSync()
+                }
             }
             "agent_thought_chunk" -> {
                 streamThinkBuf.append(u["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
@@ -2250,6 +2292,7 @@ class RuntimeSessionCoordinator(
             role = "assistant",
             text = streamTextBuf.toString(),
             thinking = streamThinkBuf.toString(),
+            images = streamImages.toList(),
             tools = streamTools.toList(),
             isStreaming = true
         )
@@ -2269,12 +2312,13 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = null
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamImages.clear()
         streamTools.clear()
         if (msgId != null) {
             _messages.value = _messages.value.mapNotNull {
                 when {
                     it.id != msgId -> it
-                    it.text.isEmpty() && it.thinking.isEmpty() && it.tools.isEmpty() -> null
+                    it.text.isEmpty() && it.thinking.isEmpty() && it.tools.isEmpty() && it.images.isEmpty() -> null
                     else -> it.copy(isStreaming = false)
                 }
             }

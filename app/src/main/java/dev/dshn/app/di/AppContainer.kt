@@ -135,7 +135,8 @@ class AppContainer(application: Application) {
         settingsStore = settingsStore,
         runtimeSessionCoordinator = runtimeSessionCoordinator,
         environmentCoordinator = environmentCoordinator,
-        clipboardHelper = clipboardHelper
+        clipboardHelper = clipboardHelper,
+        statusBannerBus = statusBannerBus
     )
 
     val terminalViewModelFactory: ViewModelProvider.Factory = TerminalViewModel.Factory(
