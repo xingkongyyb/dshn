@@ -1,7 +1,7 @@
 # DSHN Rust 原生性能核心与 Android 14+ 后台虚拟屏架构文档
 
-> 适用分支：`feat/rust-perf-engine`（版本号 `0.4.0-perf`，`versionCode = 6`）
-> 实机验证平台：`vivo V2352A`（iQOO Z9 Turbo，Android 16 / API 36）与 `vivo V2618A`（SM8850，Android 17 / API 37）
+> 适用分支：`feat/rust-perf-engine`（RC 稳定线 `0.4.0-rc.1`，`versionCode = 40001`；亦同步用于 Alpha 线 `preview/dsh-0.2.3-alpha.3` `0.5.0-alpha.1` / `50001`）
+> 实机验证平台：`vivo V2352A`（高通骁龙 8s Gen 3，Android 16 / API 36）与 `vivo V2618A`（SM8850，Android 17 / API 37）
 > 核心原则：**保留 `bxroot` 用户态容器、保留原有 `main` / `aistudio-refactor` 分支、所有功能集成不修改上游 DSH 源码**（仅容器启动时可选幂等应用 1 处 MIT 许可的 `profile-resolution` 引导加速，不匹配则自动跳过）
 
 ---
@@ -61,22 +61,22 @@
 
 Cargo 工作区位于 [rust/Cargo.toml](../../rust/Cargo.toml)，包含两个独立 crate，均以 `max-page-size=16384` 编译以满足 Android 15+/16/17 的 **16 KB 页大小对齐** 要求。
 
-### 3.1 `dshn-core` → `app/src/main/jniLibs/arm64-v8a/libdshn_core.so`（`2.16 MB`）
+### 3.1 `dshn-core` → `app/src/main/jniLibs/arm64-v8a/libdshn_core.so`（`2.18 MB`）
 
 | 模块 | 职责 | 关键实现 |
 |---|---|---|
 | [extractor.rs](../../rust/dshn-core/src/extractor.rs) | 离线环境高速流式解压 | 直接对 `base.apk` 未压缩 `.bin` 资产切片做 `File` 偏移读取（免二次拷贝），单趟完成 SHA-256 校验、`flate2` 或 `ruzstd` 解压、全祖先路径符号链接越界拦截、`\`/`/` 一致化规范、父目录缓存去重及原生 POSIX `chmod`/`symlink` |
 | [fast_chat.rs](../../rust/dshn-core/src/fast_chat.rs) | 容器冷启窗口极速直连对话 | `ureq` + `rustls` + `ring`（ARMv8 硬件加密指令）直连 DeepSeek API，零拷贝 SSE 行解析实时回调 Kotlin；**仅在初次冷启动 `STARTING` 窗口且尚未附着过 ACP 会话时触发**；容器就绪后优先恢复上次选中的对话，再由会话绑定的 `FastChatHandoff`（上限 16 轮 / 单轮 6,000 字 / 总计 24,000 字，超限时界面明确提示）衔接进首个 DSH ACP prompt，并在历史重载时校验会话标记后经 `SurfaceHistoryFold` 还原为独立消息 |
 | [frame.rs](../../rust/dshn-core/src/frame.rs) | 后台虚拟屏零拷贝帧编码 | JNI 直接读取 `ImageReader` 的 `DirectByteBuffer`，计算 64-bit FNV-1a 哈希；帧未变化时返回 `null`（0 拷贝、0 编码、0 传输）；变化时最近邻缩放并使用标量 Rust JPEG 编码器（`jpeg-encoder 0.6.1`）输出 |
-| [lib.rs](../../rust/dshn-core/src/lib.rs) | JNI 导出桥 | `DshnNativeCore.kt` 统一封装；支持 `System.getProperty("dshn.native.lib.dir")` 显式 `System.load()`，使独立 `app_process` 也能直接加载 `libdshn_core.so` |
+| [pty.rs](../../rust/dshn-core/src/pty.rs) | **O2 原生 POSIX PTY 终端** | 在 `/dev/ptmx` 上直接 `openpty` / `fork` / `setsid` / `ioctl(TIOCSCTTY)` / `execve` 启动容器 `/bin/bash -il`（`fork` 后仅调用异步信号安全函数），彻底取代旧版 `node dshn-pty-runner.mjs` 包装进程，实机终端 bash 仅占 `5.43 MB` VmRSS 与 1 线程（省 ~29 MB、8 线程） |
+| [lib.rs](../../rust/dshn-core/src/lib.rs) | JNI 导出桥（共 9 个 JNI 函数） | `DshnNativeCore.kt` 统一封装；支持 `System.getProperty("dshn.native.lib.dir")` 显式 `System.load()`，使独立 `app_process` 也能直接加载 `libdshn_core.so` |
 
 > **说明**：`fast-chat` 设为 Cargo 默认 feature，宿主机纯 Rust 单测可使用 `cargo test -p dshn-core --lib --no-default-features`（无需宿主机 C 编译器），Android 交叉编译时通过 NDK r27c `clang` 全量启用 `fast-chat` + `ring`。
 
-### 3.2 `dshn-mcp-relay` → `app/src/main/jniLibs/arm64-v8a/libdshn_mcp_relay.so`（`393 KB`）
+### 3.2 设备桥传输：O1 Streamable HTTP MCP（主路径）+ `dshn-mcp-relay`（UDS 兜底，`393 KB`）
 
-- 编译目标为 `aarch64-unknown-linux-musl` 静态可执行文件，`EnvManager.ensureRuntimeAssets()` 会以内容比对 + 原子替换同步到容器内 `/opt/dshn/dshn-mcp-relay`。
-- 取代原先每个 ACP 会话启动一个完整 Node 24 进程的 `dshn-mcp-relay.mjs`（保留 `.mjs` 作为兜底）。
-- **关键修复（宿主机 UDS 直连）**：由于静态 musl 二进制不走动态链接器，`bxroot` 的 `LD_PRELOAD` 不会将 `/run/dshn-bridge/device-mcp.sock` 翻译为宿主机路径。`RuntimeSupervisor` 注入 `DSHN_DEVICE_MCP_HOST_SOCK=/data/data/dev.dshn.app/files/bridge/device-mcp.sock`，[rust/dshn-mcp-relay/src/main.rs](../../rust/dshn-mcp-relay/src/main.rs) 优先直连宿主机 UDS 路径，再回退到 `DSHN_DEVICE_MCP_SOCK`。
+- **O1 Streamable HTTP MCP（`DeviceBridgeHttpTransport`）**：`0.4.0-rc.1` / `0.5.0-alpha.1` 默认优先在宿主机 `127.0.0.1` 随机端口暴露受 256-bit 恒定时间比较令牌保护的 Streamable HTTP MCP 端点，由 DSH 容器直连，彻底消除每会话常驻中继子进程。
+- **静态 musl 中继兜底（`app/src/main/jniLibs/arm64-v8a/libdshn_mcp_relay.so`）**：编译目标为 `aarch64-unknown-linux-musl` 静态可执行文件，`EnvManager.ensureRuntimeAssets()` 同步到容器内 `/opt/dshn/dshn-mcp-relay` 作为 UDS 兜底路径（并保留 `.mjs` 作二级兜底）。`RuntimeSupervisor` 注入 `DSHN_DEVICE_MCP_HOST_SOCK`，[rust/dshn-mcp-relay/src/main.rs](../../rust/dshn-mcp-relay/src/main.rs) 优先直连宿主机 UDS 路径，再回退到 `DSHN_DEVICE_MCP_SOCK`。
 
 ---
 
@@ -147,6 +147,15 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 | **极速直连可用时间** | 需等容器 | **`0.25 s`**（`libdshn_core.so` 在 `+126 ms` 加载完成） | 几乎零等待 |
 | **后台虚拟屏** | `overlay_display_devices` 被禁用 | **`Display #8` / `#11` 正常运行**（Rust JPEG `78 ms` / 脏帧跳过 `0.0 ms` / 41 UI 节点 / 应用内一键通过 `127.0.0.1:5555` 拉起） | 绕过 OriginOS 限制 |
 
+### 6.3 Android 16 `0.4.0-rc.1` 深度容器与终端实机基准（2026-12-02 · `vivo V2352A`）
+
+针对完成 O1–O5 优化与独立签名后的正式 Release 包（`dev.dshn.app`，`0.4.0-rc.1` / `40001`），在同一台 `vivo V2352A`（Snapdragon 8s Gen 3，Android 16）上进行了全链路实机基准压测，完整数据见 [docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md](../device-tests/2026-12-02-vivo-v2352a-android16/README.md)：
+
+- **启动与全链路**：热启 **`76.3 ms`**、冷启 **`266.0 ms`**、冷启到 ACP 后端端口首连全链路 **`~1.44 s`**（其中后端容器拉起至就绪 `1.166 s`）。
+- **O2 Rust PTY + O3 虚拟化视口**：拉起 `/bin/bash -il` **`374 ms`**，终端进程仅占 **`5.43 MB`** VmRSS 与 **1 线程**；3,000 行（~147 KB）瞬时洪峰输出 **`30 ms`（100,000 行/秒）**，`dumpsys gfxinfo` 仅 **2.50% 掉帧、0 次 Vsync 丢失、P50 8 ms / P95 15 ms**。
+- **容器内命令与文件 I/O**：`/bin/true` 均值 `7.05 ms`、`node -e '1+1'` `45.75 ms`、`dsh --version` `127.62 ms`、`pnpm --version` `384.54 ms`（V8 编译缓存提速 +13.4%）；32 MB 顺序读（1M 块）`3,232 MB/s`、16 MB `fsync` 落盘 `602.2 MB/s`、4 KB 随机读 `492,876 IOPS`；`find` 遍历 12,748 个 `@deepseek-ai/dsh` 文件仅 `312.9 ms`、`grep -rl` 扫全部 JS 命中 533 文件仅 `361 ms`。
+- **同口径大核原生对照（`taskset 80` CPU7）**：容器内 `true × 30`（`170 ms` vs `175 ms`）、`dd` 16 MB `fsync`（`31 ms` vs `31 ms`）与 32 MB 4 KB 块顺序读（`25 ms` vs `26 ms`）均保持宿主机大核原生的 **85%–100%** 性能。
+
 ---
 
 ## 7. 构建与复现指南
@@ -171,7 +180,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\rust\build-android.ps1
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `app/src/main/jniLibs/arm64-v8a/libdshn_core.so` | `2,269,304` B (`2.16 MB`) | `d902ca622e2a8711faa0e2c5b6dc901ab71653f2be3e613a7481381c0754c446` |
+| `app/src/main/jniLibs/arm64-v8a/libdshn_core.so` | `2,287,784` B (`2.18 MB`) | `87761c4867e6561317754c7bbd7e066f6146f1eae0efe9c73d4bcf50c552f2b6` |
 | `app/src/main/jniLibs/arm64-v8a/libdshn_mcp_relay.so` | `402,248` B (`393 KB`) | `b9f19c8a6dd1aadd3ac2f0dbe3a4bd70eff8dcd7be41002ffc3142d3f68b2ec3` |
 
 ### 7.2 单元测试与 APK 构建

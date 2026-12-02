@@ -178,20 +178,19 @@ $env:JAVA_TOOL_OPTIONS = "-Djava.io.tmpdir=$PWD/build/tmp"
 - 依赖版本分散写在各模块里，可以考虑引入 `gradle/libs.versions.toml` 统一管理。
 - Android 11 上容器进程被 seccomp 杀掉（exit=159）的问题属于原生层和容器层，本次重构没有涉及，见 `docs/device-tests/2026-11-21-tablet-android11/`。
 
-## 8. 分支与提交约定（2026-11-24 核对）
+## 8. 分支与提交约定（2026-12-02 更新）
 
-| 分支 | 位置 | 作用 |
+| 分支 | 定位 | 作用与维护规则 |
 |---|---|---|
-| `main` | `4531f89`，与 `origin/main` 一致 | 拆分前的稳定版（0.3.2 + 平板测试记录） |
-| `ui-redesign` | `4531f89` | 已快进合并进 `main`，内容与 `main` 相同，可保留或删除 |
-| `backup/pre-aistudio` | `4531f89` | 同步 AI Studio 前的备份点，不要在上面提交 |
-| `backup/pre-resign-20261124` | `5c0d3ef` | 重新署名前的原始 3 个提交（署名都是 Codex），确认无误后可删除 |
-| `aistudio-refactor` | `47b6a01` → `677e4fb`（本文）→ `fce3ad2`（审查修复，Gemini）→ `bc32937`（本文更新）→ 署名规则提交 | **模块化后的开发分支**，所有针对新模块结构的常规改动都提交到这里 |
-| `feat/rust-perf-engine` | 基于 `aistudio-refactor` 演进（`v0.4.0-perf`） | **Rust 原生加速核心 + R8 裁剪 + Android 14+–17 后台虚拟屏分支**（保留 `bxroot` 与旧分支），架构与实机基准见 `docs/architecture/rust-perf-and-virtual-display.md` |
-| `aistudio/main`（远程） | `d4b2c27` → `1684851` | AI Studio 工程的导出，**与本仓库没有共同历史** |
+| `feat/rust-perf-engine` | **RC 稳定开发线（`0.4.x`）** | `DSHN`（`dev.dshn.app`，`0.4.0-rc.1` / `40001`，`dshn://`，`rcRelease` `DSHN_RC_*`）。内置纯 **`DSH 0.2.2-rc.5`** + `pnpm 10.34.9` + Rust 原生性能核心 + O1–O5 性能优化 + 新版聊天 UI/识图/模型测试器/本地回环无感握手；**严格排除** `0.2.3-alpha` 语音与 Git 插件导入器 |
+| `preview/dsh-0.2.3-alpha.3` | **Alpha 预览开发线（`0.5.x`）** | `DSHN Alpha`（`dev.dshn.app.alpha`，`0.5.0-alpha.1` / `50001`，`dshn-alpha://`，`alphaRelease` `DSHN_ALPHA_*`）。内置 **`DSH 0.2.3-alpha.3`** + `pnpm 10.34.9` + 语音 ASR/TTS + Git 插件导入器 + O1–O5；采用独立包名与 RSA-4096 签名，与 RC 双开共存 |
+| `main` | 历史基线分支 | 保留模块化演进基线（含 `4bedd0b` 模型/思考强度合并下拉菜单），非明确合并指令不直接在其上开发 |
+| `aistudio-refactor` | 模块化重构基线 | 11 模块拆分完成点（`9b63b86`），作为 `feat/rust-perf-engine` 与 `preview/*` 的共同祖先保留 |
+| `ui-redesign` / `backup/pre-aistudio` / `backup/pre-resign-20261124` | 历史快照/备份分支 | 历史归档参照，勿在其上提交，也勿未经确认私自删除 |
+| `aistudio/main`（远程） | AI Studio 导出镜像 | AI Studio 工程的导出镜像，与本仓库保持同步参照 |
 
 注意事项：
 
-- **每个 AI 用自己的身份署名（2026-11-24 起）。** 规则写在根目录 `AGENTS.md`：名字填当时实际的模型名，邮箱按公司固定（`claude@`、`codex@`、`gemini@`、`tiantian@` + `xiaomeng.local`）。仓库默认名字设为“未署名”，本机的 `pre-commit` / `pre-merge-commit` 检查会拒绝未署名或邮箱不在名单内的提交。此前的提交都显示为 `Codex <codex@xiaomeng.local>`（当时全局身份），已推送的无法再区分；未推送的 3 个已按实际作者重新署名，原版本保留在 `backup/pre-resign-20261124`（旧哈希 `b52f735` / `677ae63` / `5c0d3ef`）。
-- **AI Studio 同步会覆盖本地修复。** `47b6a01` 是把 `aistudio/main` 的整棵文件树放到 `main` 之上得到的，两者只差 `gradlew` 的可执行位（AI Studio 那边是 644，这里是 755）。如果以后再从 AI Studio 整树同步，`677e4fb` 和 `fce3ad2` 的改动会被冲掉。所以要么先把修复同步回 AI Studio，要么改用“在 `aistudio-refactor` 上应用 AI Studio 的差异”，并确认 `gradlew` 仍是 755。
-- **推送。** 按约定只在本地管理，不主动推送。
+- **每个 AI 用自己的身份署名（2026-11-24 起）。** 规则写在根目录 `AGENTS.md`：名字填当时实际的模型名，邮箱按公司固定（`claude@`、`codex@`、`gemini@`、`tiantian@` + `xiaomeng.local`）。仓库默认名字设为“未署名”，本机的 `pre-commit` / `pre-merge-commit` 检查会拒绝未署名或邮箱不在名单内的提交。
+- **跨分支切换构建注意**：`app/src/main/assets/env/dsh-*.tgz.bin` 为 gitignored 大体积离线资产，切换 RC (`0.2.2-rc.5`) 与 Alpha (`0.2.3-alpha.3`) 分支重新打包 APK 前，务必核对并执行 `node scripts/env/verify-env-assets.mjs`。
+- **推送与密钥卫生**：按约定仅在用户明确要求时推送至 GitHub；签名 keystore（`*.jks`/`*.keystore`）、密码、`local.properties` 及个人 Token 绝不入库。

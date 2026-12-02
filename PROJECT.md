@@ -1,8 +1,8 @@
 # DSHN 项目文档
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
-> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双层混合架构（Android Bionic + Rust 原生性能核心 / `bxroot` + Ubuntu 24.04 glibc 容器）+ 原生 Compose UI + 标准 ACP 协议。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-11-27（`feat/rust-perf-engine` / `v0.4.0-perf`：Rust 原生性能核心、R8 裁剪、Android 14+–17 多分辨率后台虚拟屏、DSH 插件管理与本地包导入、交互式上下文与缓存命中率透视、Fast Chat 冷启有界上下文衔接、对话归档/删除、长流式防截断与安全加固，详见 [docs/architecture/rust-perf-and-virtual-display.md](docs/architecture/rust-perf-and-virtual-display.md) 与 [docs/device-tests/2026-11-27-vivo-v2618a-android17/](docs/device-tests/2026-11-27-vivo-v2618a-android17/)）。
+> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-02（`feat/rust-perf-engine` / **`v0.4.0-rc.1`** 与 `preview/dsh-0.2.3-alpha.3` / **`v0.5.0-alpha.1`** 双渠道独立签名共存、O1–O5 性能核心、`pnpm 10.34.9` 内置、新版聊天与原生识图、模型测试器与本地回环无感握手；最新真机基准与审查见 [2026-12-02 vivo V2352A 性能报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md) 与 [0.4.0-rc.1 审查报告](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)）。
 
 ---
 
@@ -229,15 +229,15 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 | **P3-7 双语文档** | README zh/en + issue/PR 模板 + 诊断包 | 开源就绪 |
 | **P3-8 许可证合规** | Ubuntu GPL 组件源码要约 + DeepSeek 商标确认 | 合规 |
 
-### 7.2 剩余待办与真机验收项（2026-11-27）
+### 7.2 剩余待办与真机验收项（2026-12-02）
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| **v0.4.0-perf 新功能真机验收** | ⏳ 待装机验收 | 最新 `PluginsScreen`（含 SAF 本地插件导入）、`ContextInspectorMenu` 弹窗、5 档虚拟屏分辨率切换、Fast Chat → ACP 上下文衔接与长流式防截断已过全部 JVM/Rust 单测与 R8 打包，待装机实测 |
-| **设备桥剩余分组（v0.5）** | ⏳ 待实现 | 补齐原设计的文件交换（`Download/DSHN`）、系统交互（通知/震动/分享/打开链接）、按文字点按与 6 位无线 ADB 配对码（SPAKE2+） |
-| **升级与数据迁移增强（v0.5）** | ⏳ 待实现 | UI 级 `~/.dsh` 导出/导入备份（防卸载丢数据）、升级支持指定 DSH 版本 + ACP `initialize` 协议冒烟、自定义端点手动拉取 `/models`、DSH 语言同步与 Material You 动态取色 |
-| **P3-6 正式签名与发布** | ⏳ 待配置 | release keystore 托管与 GitHub Releases tagged release 流水线；CI 补充 arm64 真 DSH 协议一致性测试与 Compose 截图回归 |
-| **双机真机基准回归** | ✅ 已实测通过 | `vivo V2352A`（Android 16）与 `vivo V2618A`（Android 17）已完成 `v0.4.0-perf` 冷启动（`~95 ms`）、内存（`88.7 MB` PSS）、8/8 Agent 工具、静态 Rust MCP 与后台虚拟屏（`37 ms` 建屏）实机验证 |
+| **`0.4.0-rc.1` 审查修复项（R1–R3）** | ⏳ 待跟进 | 见 [docs/reviews/2026-12-02-rc-0.4.0-rc.1.md](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)：R1 `EnvManager` 快速路径恢复 `/opt/dshn` 桥接脚本内容 SHA-256 校验；R2 统一 `isLoopbackHost()` / `network_security_config.xml` / `NO_PROXY` 回环地址集合；R3 `nativePtyOpen` JNI 数组分配失败分支清理 `master_fd` 与 `child_pid` |
+| **双渠道正式签名与共存验证** | ✅ 已实测通过 | RC（`dev.dshn.app` · `0.4.0-rc.1` / `40001` · `dshn://` · `DSHN_RC_*`）与 Alpha（`dev.dshn.app.alpha` · `0.5.0-alpha.1` / `50001` · `dshn-alpha://` · `DSHN_ALPHA_*`）已在 `vivo V2352A`（Android 16）实机验证独立 v3 签名并存、并发运行与零冲突 |
+| **双机真机基准回归（O1–O5）** | ✅ 已实测通过 | `vivo V2352A`（Android 16）完成 `0.4.0-rc.1` 深度实测：热启 `76.3 ms`、冷启 `266.0 ms`、全链路 ACP 就绪 `~1.44 s`、容器内命令/文件 I/O 达宿主机大核原生 **85%–100%**、O2 Rust PTY bash 仅 `5.43 MB`（1 线程）、3,000 行洪峰输出 `30 ms` 且 `gfxinfo` 仅 `2.50%` 掉帧（详见 [2026-12-02 基准报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md)） |
+| **设备桥剩余分组（后续迭代）** | ⏳ 待实现 | 补齐原设计的文件交换（`Download/DSHN`）、系统交互（通知/震动/分享/打开链接）、按文字点按与 6 位无线 ADB 配对码（SPAKE2+） |
+| **升级与数据迁移增强（后续迭代）** | ⏳ 待实现 | UI 级 `~/.dsh` 导出/导入备份（防卸载丢数据）、升级支持指定 DSH 版本 + ACP `initialize` 协议冒烟、DSH 语言同步、Material You 动态取色与 GitHub Releases 自动化流水线 |
 
 ---
 
@@ -245,11 +245,11 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 
 | 项 | 状态 | 处置 |
 |---|---|---|
-| ACP 多模态（image/audio）关闭 | 已知 | DSH `0.2.2-rc.5` ACP profile 默认关闭；后续按需补充 `ChatComposer` 选图与 API Peer fallback |
+| ACP 原生识图（`imagePrompt=true`） | ✅ 已可用 | `0.4.0-rc.1` 与 `0.5.0-alpha.1` 均已打通新版 `AttachSheet` 相册/相机上传与 DSH ACP 原生识图（实机验证 `imagePrompt=true, httpMcp=true`）；音频/语音能力仅保留在 `preview/dsh-0.2.3-alpha.3` |
 | ACP Slim 裁剪范围 | 已知（刻意取舍） | 内置离线包裁剪了 196 个桌面/Web/语音/Office 包（含 `libreoffice-kit-wasm`、`sherpa-onnx`）以节省 `79.5 MB` 体积；如需完整 npm 包可在环境页重装或按需安装插件 |
 | `profile-resolution` 启动优化 | 已知（可控） | `EnvManager` 对 `@deepseek-ai/dsh-app-boot` 做 1 处幂等 MIT 启动热优化，上游变更时自动跳过，不阻塞升级 |
-| 协议 pre-stable 漂移 | 风险 | 锁 DSH 目标版本 `0.2.2-rc.5` + 升级前自动快照与自检；后续补充 CI 真 DSH 一致性门禁 |
-| bxroot 同 UID 无沙箱 | 固有约束 | 与 Android 同 UID 且部分内核无 Landlock，已在设置页与文档明示，凭据/审计全出 bind 集 |
+| 协议 pre-stable 漂移 | 风险 | RC 锁 `DSH 0.2.2-rc.5`、Alpha 追踪 `0.2.3-alpha.3`，配合不降级保护与升级前快照自检 |
+| bxroot 同 UID 无沙箱 | 固有约束 | 与 Android 同 UID 且部分内核无 Landlock，已在设置页与文档明示，凭据/审计全出 bind 集，Root 策略双包硬禁 `files/security/` |
 
 ---
 
