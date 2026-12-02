@@ -129,4 +129,15 @@ Then run:
 
 > Without `DSHN_ALPHA_*`, `devRelease` falls back to the local debug keystore so CI and keyless contributors can still build and test. The RC branch (`feat/rust-perf-engine`) uses independent `DSHN_RC_*` credentials.
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for vendored binaries and GPL written-offer notices, and [CHANGELOG.md](CHANGELOG.md) for full release notes.
+---
+
+## Acknowledgements
+
+DSHN would not be possible without the outstanding upstream projects and authors below:
+
+- **Upstream [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) & the DeepSeek AI team**: For building DeepSeek Harness, its clean ACP interface, and extensible plugin/patch architecture that enable a full native Android client without modifying upstream agent logic.
+- **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot) & its author [@qiannianhuanxiang](https://github.com/qiannianhuanxiang)** (MIT License): For engineering a fast, 16 KB page-aligned user-space ARM64 Linux compatibility runtime (`ulx` loader + `LD_PRELOAD` path translation) that avoids `proot` `ptrace` traps and delivers near-native command and file I/O throughput on unrooted Android devices.
+- **[DSH Sugar](https://github.com/xiaoxiao44443/DSH-Sugar) & its author [@xiaoxiao44443](https://github.com/xiaoxiao44443)** (MIT License): For the `profile-resolution` boot optimization concept and the Android 14+ background virtual display reference architecture.
+- **Open-Source Ecosystem**: Thank you to the [Ubuntu](https://ubuntu.com/), [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/), [Agent Client Protocol (ACP)](https://agentclientprotocol.com/), [Rust](https://www.rust-lang.org/), and Android Jetpack Compose communities.
+
+> Notice: DSHN is an independent, unofficial open-source community client (MIT License) and is not affiliated with, sponsored by, or endorsed by DeepSeek AI. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for vendored binaries and GPL written-offer notices, and [CHANGELOG.md](CHANGELOG.md) for full release notes.
