@@ -1,9 +1,11 @@
 .gradle/
 .kotlin/
+.niotmp/
 build/
 local.properties
 *.keystore
 *.jks
+*.apk
 .cxx/
 rust/target/
 vendor/rootfs/*.tar*
@@ -11,3 +13,5 @@ vendor/rootfs/*.img
 vendor/rootfs/*.zst
 app/src/main/assets/env/*.tar.gz
 app/src/main/assets/env/*.bin
+.DS_Store
+Thumbs.db
