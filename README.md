@@ -24,6 +24,7 @@ DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/
 - [Permissions & Security Model](#permissions--security-model)
 - [Architecture Overview](#architecture-overview)
 - [Building, Signing & Testing](#building-signing--testing)
+- [Acknowledgements](#acknowledgements)
 - [Documentation & Notices](#documentation--notices)
 
 ---
@@ -222,6 +223,19 @@ Then run:
 ```
 
 > Without `DSHN_RC_*`, `devRelease` automatically falls back to the local debug keystore for CI and keyless builds. The Alpha branch (`preview/dsh-0.2.3-alpha.3`) uses independent `DSHN_ALPHA_*` credentials.
+
+---
+
+## Acknowledgements
+
+DSHN would not be possible without the outstanding upstream projects and authors below:
+
+- **Upstream [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) & the DeepSeek AI team**: For building DeepSeek Harness, its clean ACP interface, and extensible plugin/patch architecture that enable a full native Android client without modifying upstream agent logic.
+- **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot) & its author [@qiannianhuanxiang](https://github.com/qiannianhuanxiang)** (MIT License): For engineering a fast, 16 KB page-aligned user-space ARM64 Linux compatibility runtime (`ulx` loader + `LD_PRELOAD` path translation) that avoids `proot` `ptrace` traps and delivers near-native command and file I/O throughput on unrooted Android devices.
+- **[DSH Sugar](https://github.com/xiaoxiao44443/DSH-Sugar) & its author [@xiaoxiao44443](https://github.com/xiaoxiao44443)** (MIT License): For the `profile-resolution` boot optimization concept and the Android 14+ background virtual display reference architecture.
+- **Open-Source Ecosystem**: Thank you to the [Ubuntu](https://ubuntu.com/), [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/), [Agent Client Protocol (ACP)](https://agentclientprotocol.com/), [Rust](https://www.rust-lang.org/), and Android Jetpack Compose communities.
+
+> Notice: DSHN is an independent, unofficial open-source community client (MIT License) and is not affiliated with, sponsored by, or endorsed by DeepSeek AI. All trademarks belong to their respective owners; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

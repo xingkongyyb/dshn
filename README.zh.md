@@ -24,7 +24,8 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
 - [权限清单与安全边界](#权限清单与安全边界)
 - [技术架构简览](#技术架构简览)
 - [自行构建、签名与测试](#自行构建签名与测试)
-- [延伸文档与致谢](#延伸文档与致谢)
+- [致谢](#致谢)
+- [延伸文档与许可](#延伸文档与许可)
 
 ---
 
@@ -228,7 +229,20 @@ DSHN_RC_KEY_PASSWORD=<key-password>
 
 ---
 
-## 延伸文档与致谢
+## 致谢
+
+DSHN 的诞生与落地离不开以下优秀开源项目与作者的卓越工作，谨致诚挚感谢：
+
+- **上游 [@deepseek-ai/dsh](https://github.com/deepseek-ai/dsh) 与 DeepSeek AI 团队**：感谢打造强大的 DeepSeek Harness 智能体框架、开放的 ACP 协议与插件架构，让移动端原生客户端得以在免改上游核心的前提下提供完整智能体体验。
+- **[bxroot](https://github.com/qiannianhuanxiang/bxroot) 及其作者 [@qiannianhuanxiang](https://github.com/qiannianhuanxiang)**（MIT 许可）：感谢打造高可靠、16 KB 页对齐的用户态 ARM64 Linux 兼容运行时（`ulx` 加载器 + `LD_PRELOAD` 路径映射），避免了传统 `proot` 的 `ptrace` 性能陷阱，让完整 Ubuntu 24.04 + Node.js 24 + DSH 免 Root 在手机上跑出接近原生的执行与 I/O 速度。
+- **[DSH Sugar](https://github.com/xiaoxiao44443/DSH-Sugar) 及其作者 [@xiaoxiao44443](https://github.com/xiaoxiao44443)**（MIT 许可）：感谢开源分享 `profile-resolution` 启动热优化思路以及 Android 14+ 后台独立虚拟屏的参考设计。
+- **底层生态与开源社区**：感谢 [Ubuntu](https://ubuntu.com/)、[Node.js](https://nodejs.org/)、[pnpm](https://pnpm.io/)、[Agent Client Protocol (ACP)](https://agentclientprotocol.com/)、[Rust](https://www.rust-lang.org/) 与 Android Jetpack Compose 社区的所有贡献者。
+
+> 声明：DSHN 是独立的非官方开源社区客户端（MIT 许可），与 DeepSeek AI 无官方隶属或赞助关系；相关商标与版权归各自所有者所有，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 延伸文档与许可
 
 - [2026-12-02 vivo V2352A (Android 16) `0.4.0-rc.1` 实机性能基准报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md)
 - [2026-12-02 `0.4.0-rc.1` 代码审查报告与后续修改清单](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)
