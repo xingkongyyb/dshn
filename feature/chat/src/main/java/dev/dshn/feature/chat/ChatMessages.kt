@@ -1,7 +1,5 @@
 package dev.dshn.feature.chat
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,6 +71,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -80,7 +79,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -493,22 +492,28 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val targetPx = with(LocalDensity.current) { 136.dp.roundToPx() }
         for (img in images) {
-            val bmp = remember(img.id) {
-                runCatching {
-                    val raw = Base64.decode(img.base64Data, Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
-                }.getOrNull()
-            }
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = img.displayName.ifBlank { "Image" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(136.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                )
+            key(img.id) {
+                // Decoded off the main thread at display size; a neutral tile holds the space meanwhile.
+                val bmp = rememberAttachmentThumbnail(img, targetPx)
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = img.displayName.ifBlank { "Image" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(136.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(136.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                }
             }
         }
     }

@@ -1793,7 +1793,12 @@ class RuntimeSessionCoordinator(
                 }
                 syncActiveStreamingFlag()
                 if (sid == _activeSessionId.value) {
-                    val errText = t("发送失败：${err.message}", "Failed to send: ${err.message}")
+                    val imageHint = if (images.isNotEmpty()) ImageAttachmentProcessor.imageRejectionHint(err.message) else null
+                    val errText = if (imageHint != null) {
+                        t("发送失败：${imageHint.first}", "Failed to send: ${imageHint.second}")
+                    } else {
+                        t("发送失败：${err.message}", "Failed to send: ${err.message}")
+                    }
                     _interruptedTurnBanner.value = errText
                     appendSystemMessage(errText, isError = true)
                 }
@@ -1809,6 +1814,9 @@ class RuntimeSessionCoordinator(
         if (_streaming.value || _sessionBusy.value) return
         val before = _messages.value
         val lastUserIdx = before.indexOfLast { it.role == "user" }
+        // Resend the pictures still shown on the retried bubble. Without them a retry/regenerate of an
+        // image prompt sent only "请分析这张图片" and the model answered without ever seeing the image.
+        val images = before.getOrNull(lastUserIdx)?.images.orEmpty().filter { it.base64Data.isNotBlank() }
         _interruptedTurnBanner.value = null
         if (lastUserIdx >= 0) {
             val head = before.subList(0, lastUserIdx + 1)
@@ -1816,7 +1824,7 @@ class RuntimeSessionCoordinator(
                 .filter { it.role == "system" && it.isUnknownOutcomeBanner }
             _messages.value = head + tail
         }
-        if (!sendPromptOrCommand(last, appendUserBubble = false)) {
+        if (!sendPromptOrCommand(last, images = images, appendUserBubble = false)) {
             _messages.value = before
         }
     }

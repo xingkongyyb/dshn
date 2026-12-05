@@ -1,7 +1,5 @@
 package dev.dshn.feature.chat
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -61,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -236,7 +233,9 @@ internal fun Composer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     for (img in pendingImages) {
-                        PendingImageThumb(img = img, onRemove = { onRemoveImage(img.id) })
+                        key(img.id) {
+                            PendingImageThumb(img = img, onRemove = { onRemoveImage(img.id) })
+                        }
                     }
                     if (attachingImage) {
                         Box(
@@ -587,12 +586,7 @@ private fun ComposerChipScroller(
 
 @Composable
 private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
-    val bmp = remember(img.id) {
-        runCatching {
-            val raw = Base64.decode(img.base64Data, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
-        }.getOrNull()
-    }
+    val bmp = rememberAttachmentThumbnail(img, with(LocalDensity.current) { 56.dp.roundToPx() })
     Box(modifier = Modifier.size(60.dp)) {
         Surface(
             shape = RoundedCornerShape(12.dp),
