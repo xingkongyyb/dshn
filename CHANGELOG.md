@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0-rc.2 (2026-12-05, feat/rust-perf-engine · DSH 0.2.2-rc.5)
+
+### Fixed — Image attachments
+- **Album/camera attachments failed 100% with "图片加载失败：无法打开图片"**: the header pass used `inJustDecodeBounds = true`, where `BitmapFactory.decodeStream` always returns `null`, and that `null` was treated as "cannot open". The header is now judged only by `outWidth`/`outHeight` (`ImageAttachmentProcessor.readHeader`).
+- **EXIF orientation**: portrait camera/album photos (JPEG/HEIF Orientation 2–8) were re-encoded unrotated and reached the model sideways; rotation/mirroring is now applied in the same pass as the downscale.
+- **Single provider read**: each picked image is copied once into `cache/attach-tmp` (256 MB cap, stale files swept), so cloud-backed or one-shot providers are not re-read three times and HEIF EXIF parsing stays seekable.
+- **Transparency**: PNG/WebP/GIF with alpha stay PNG when they fit; anything forced to JPEG is flattened onto white instead of turning transparent areas black. Format detection uses the decoded MIME type, not the file name.
+- **Size cap is now a real cap**: when JPEG quality 52 is still above 3.5 MB the image is shrunk by 25 % and retried instead of being sent oversized.
+- **Readable errors**: load failures carry zh/en reasons (missing file, no permission, unsupported format with MIME, out of memory, file too large); several failures in one pick are summarised in one banner, and coroutine cancellation no longer shows a bogus failure.
+- **Retry / Regenerate dropped the images**: `retryLastPrompt` now resends the pictures still shown on the retried bubble instead of only "请分析这张图片".
+- **Text-only model**: the album/camera entries now check `promptCapabilities.image` first and explain why images cannot be sent; DSH's English admission errors (`inline image prompts were not advertised…`, `model "…" does not declare image input`) are translated into actionable hints.
+- **Thumbnails**: composer and chat-history thumbnails are decoded off the main thread at display size (LRU cached) instead of full-size on every recomposition.
+- **Pending strip**: picker batches are serialized and folded into the latest list (never above 4), only the images actually sent are cleared, sending waits for attachments still decoding, and switching chats discards in-flight loads.
+- Known gap: reopening a chat still shows `[Image: image/jpeg]` placeholders for earlier images (DSH stores them as attachments; fetching them needs a new bridge RPC).
+
 ## 0.4.0-rc.1 (2026-12-01, feat/rust-perf-engine · DSH 0.2.2-rc.5)
 
 ### Changed — Channel Isolation, Signing & Version Re-numbering
