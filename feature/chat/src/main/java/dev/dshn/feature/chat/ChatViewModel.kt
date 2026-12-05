@@ -17,6 +17,7 @@ import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.ImageAttachmentProcessor
+import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.runtime.SessionApprovalSnapshot
@@ -29,7 +30,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class ChatViewModel(
@@ -76,39 +80,49 @@ class ChatViewModel(
     private val _attachingImage = MutableStateFlow(false)
     val attachingImage: StateFlow<Boolean> = _attachingImage.asStateFlow()
 
+    private val attachMutex = Mutex()
+    private var attachJobsInFlight = 0 // main thread only
+
+    /** Bumped whenever pending images are discarded, so a load still in flight cannot resurrect them. */
+    private var pendingImagesGeneration = 0
+
     fun attachImagesFromUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val appContext = context.applicationContext
+        val generation = pendingImagesGeneration
+        val cap = ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT
+        attachJobsInFlight++
+        _attachingImage.value = true
         viewModelScope.launch {
-            _attachingImage.value = true
             try {
-                val cur = _pendingImages.value.toMutableList()
-                var added = 0
-                for (uri in uris) {
-                    if (cur.size >= ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT) {
-                        statusBannerBus.showLocalized(
-                            "单条消息最多附加 ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} 张图片",
-                            "Up to ${ImageAttachmentProcessor.MAX_IMAGES_PER_PROMPT} images per message"
-                        )
-                        break
-                    }
-                    ImageAttachmentProcessor.loadFromUri(context, uri).fold(
-                        onSuccess = { img ->
-                            cur.add(img)
-                            added++
-                        },
-                        onFailure = { err ->
-                            statusBannerBus.showLocalized(
-                                "图片加载失败：${err.message}",
-                                "Failed to load image: ${err.message}"
-                            )
+                // Serialize picker batches and fold every decoded image into the *latest* list: two
+                // results landing close together (album + camera) used to overwrite each other and
+                // could push the strip past the per-prompt cap.
+                attachMutex.withLock {
+                    val failures = mutableListOf<Throwable>()
+                    var dropped = 0
+                    for ((index, uri) in uris.withIndex()) {
+                        if (generation != pendingImagesGeneration) return@withLock
+                        if (_pendingImages.value.size >= cap) {
+                            dropped += uris.size - index
+                            break
                         }
-                    )
-                }
-                if (added > 0) {
-                    _pendingImages.value = cur
+                        ImageAttachmentProcessor.loadFromUri(appContext, uri).fold(
+                            onSuccess = { img ->
+                                if (generation == pendingImagesGeneration) {
+                                    var merge = PendingImageMerge(emptyList(), 0)
+                                    _pendingImages.update { cur -> mergePendingImages(cur, listOf(img), cap).also { merge = it }.images }
+                                    dropped += merge.dropped
+                                }
+                            },
+                            onFailure = { failures += it }
+                        )
+                    }
+                    attachProblemMessage(failures, dropped, cap)?.let { (zh, en) -> statusBannerBus.showLocalized(zh, en) }
                 }
             } finally {
-                _attachingImage.value = false
+                attachJobsInFlight--
+                _attachingImage.value = attachJobsInFlight > 0
             }
         }
     }
@@ -116,11 +130,44 @@ class ChatViewModel(
     /** Short localized notice in the app-wide status banner (e.g. no camera app installed). */
     fun showNotice(zh: String, en: String) = statusBannerBus.showLocalized(zh, en)
 
+    /**
+     * Album/camera pre-check. DSH rejects every image prompt when the model the runtime started with
+     * has no image input (ACP initialize did not advertise promptCapabilities.image), so say so before
+     * the user picks photos instead of after the send fails. Unknown state lets the pick proceed.
+     */
+    fun whenImageInputAllowed(onAllowed: () -> Unit) {
+        fun usable(state: RuntimeLifecycleState) =
+            state == RuntimeLifecycleState.HEALTHY || state == RuntimeLifecycleState.DEGRADED
+        if (!usable(runtimeStatus.value.state)) {
+            onAllowed()
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = runCatching { runtimeSessionCoordinator.getStatusSnapshot() }.getOrNull()
+            val snapshotUsable = snapshot != null &&
+                (snapshot.state == RuntimeLifecycleState.HEALTHY.name || snapshot.state == RuntimeLifecycleState.DEGRADED.name)
+            if (snapshotUsable && snapshot?.imagePromptSupported == false) {
+                statusBannerBus.showLocalized(
+                    "运行环境启动时使用的模型不支持识图，图片发不出去。请换成支持识图的模型并重启运行环境",
+                    "The model the runtime started with has no image input, so images cannot be sent. Switch to a vision-capable model and restart the runtime"
+                )
+            } else {
+                // The picker launcher belongs to the chat screen; if it left composition during this
+                // short IPC the launch throws, which must not crash the app.
+                try {
+                    onAllowed()
+                } catch (_: IllegalStateException) {
+                }
+            }
+        }
+    }
+
     fun removePendingImage(imageId: String) {
         _pendingImages.value = _pendingImages.value.filterNot { it.id == imageId }
     }
 
     fun clearPendingImages() {
+        pendingImagesGeneration++
         _pendingImages.value = emptyList()
     }
 
@@ -214,6 +261,7 @@ class ChatViewModel(
      */
     fun onActiveSessionChanged(prevSessionId: String?, newSessionId: String?) {
         if (prevSessionId == null || prevSessionId == newSessionId) return
+        pendingImagesGeneration++
         if (_pendingImages.value.isNotEmpty()) _pendingImages.value = emptyList()
         if (_pendingFiles.value.isNotEmpty()) clearPendingFiles(deleteStaged = true)
     }
@@ -249,7 +297,11 @@ class ChatViewModel(
             hasContainerFiles = files.isNotEmpty()
         )
         if (ok) {
-            if (images.isNotEmpty()) _pendingImages.value = emptyList()
+            if (images.isNotEmpty()) {
+                // Drop only what was actually sent; anything still pending stays for the next message.
+                val sentIds = images.mapTo(HashSet()) { it.id }
+                _pendingImages.update { cur -> cur.filterNot { it.id in sentIds } }
+            }
             if (files.isNotEmpty()) _pendingFiles.value = emptyList()
         }
         return ok

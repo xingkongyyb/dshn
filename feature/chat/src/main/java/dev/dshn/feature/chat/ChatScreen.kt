@@ -374,7 +374,9 @@ fun ChatScreen(
                     onRemoveImage = { vm.removePendingImage(it) },
                     onRemoveFile = { vm.removePendingFile(it) },
                     enabled = !readOnly,
-                    canSend = canChat && (input.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()),
+                    // Wait for attachments still being decoded/copied, or they would miss this message.
+                    canSend = canChat && !attachingImage && !attachingFile &&
+                        (input.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()),
                     streaming = streaming,
                     readOnly = readOnly,
                     sessionAttached = sessionAttached,
@@ -410,8 +412,8 @@ fun ChatScreen(
     if (showAttachSheet) {
         AttachSheet(
             onDismiss = { showAttachSheet = false },
-            onPickAlbum = { showAttachSheet = false; launchAlbumPicker() },
-            onPickCamera = { showAttachSheet = false; launchCameraCapture() },
+            onPickAlbum = { showAttachSheet = false; vm.whenImageInputAllowed { launchAlbumPicker() } },
+            onPickCamera = { showAttachSheet = false; vm.whenImageInputAllowed { launchCameraCapture() } },
             onPickFile = { showAttachSheet = false; filePicker.launch(arrayOf("*/*")) }
         )
     }
