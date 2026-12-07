@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 > **把完整的 DeepSeek Harness（DSH）编码与对话智能体装进原生安卓应用。**  
-> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.1`**（`dev.dshn.app` · 内置 **`DSH 0.2.2-rc.5`**）
+> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.3`**（`dev.dshn.app` · 内置 **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**）
 
 DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.2.2-rc.5`，开箱即用，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
 
@@ -61,7 +61,7 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
     - **相册 / 相机**：相机通过 `FileProvider` 调用系统拍照（**免申请 `CAMERA` 权限**），直接走 DSH ACP 原生多模态识图（实机验证 `imagePrompt=true`）；
     - **文件**：自动复制到当前会话工作目录的 `uploads/` 下并附加容器路径，严格按会话隔离；
   - **审批策略胶囊**：直接在输入框旁切换「**按需确认**（本对话记住）」「**逐次确认**」「**自动允许**」，并可随时按工具或按对话撤销免确认授权；
-  - **上下文与缓存命中率透视**：点击输入栏百分比圆环，实时查看上下文窗口占用三段条（系统提示词 / 工具 / 消息）、**Prompt 缓存命中率**（总命中率与上轮命中率）、可展开复制的 System Prompt、已注册 Tools（内置 / MCP）以及已发现 Skills；
+  - **上下文、缓存命中率与 `tok/s` 生成速度透视**：点击输入栏百分比圆环，实时查看上下文窗口占用三段条（系统提示词 / 工具 / 消息）、**Prompt 缓存命中率**（总命中率与上轮命中率）、**实时生成速度（`tok/s`、首字延迟 TTFT 与会话均值，自动剔除工具执行耗时）**、可展开复制的 System Prompt、已注册 Tools（内置 / MCP）以及已发现 Skills；
   - 输入 `/` 自动弹出斜杠命令补全菜单。
 
 ### 2. 三种模型接入方式
@@ -80,8 +80,8 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
 入口位于左侧抽屉「**插件**」或「**设置 → 插件管理**」，直接对接 DSH `0.2.2-rc.5` 的 `pluginManager` 服务：
 
 - **内置可选插件**：离线一键启用 / 停用随 DSH 附带的 16 个官方可选插件包；
-- **外部与本地导入**：支持输入 npm 包名、GitHub 仓库安装/卸载，或通过 Android 系统文件选择器导入本地 `.tgz` / `.tar.gz` / `.zip` 插件包（自动校验文件魔数、防御 Zip-Slip 路径穿越、强制 256 MB 暂存配额与一键清理）；
-- **内置纯 JS `pnpm 10.34.9`**：离线可用，检测到 `missingPnpm` 时自动补齐并重试；
+- **外部与本地导入**：支持输入 npm 包名、GitHub 仓库安装/卸载，或通过 Android 系统文件选择器导入本地 `.tgz` / `.tar.gz` / `.zip` 插件包（开放 `*/*` 避免厂商选择器灰显 `.tgz`、流式预校验 `package.json` 与 `dsh.bundle`、修复 ZIP 权限与可执行位、防御 Zip-Slip、清理/配额自动保护已安装本地插件）；
+- **内置纯 JS `pnpm 10.34.9`**：新安装包离线自带并自动释放，无需联网下载即可就绪；兼容 pnpm v10 构建脚本审批流程，检测到 `missingPnpm` 时优先离线恢复并重试；
 - **安装前强确认**：任何安装路径均先弹窗展示包名、来源，并明示安装脚本将在容器内以完整权限运行。
 
 ### 4. Rust 原生隔离终端
@@ -124,7 +124,7 @@ DSHN 维护 **RC 稳定线（本分支）** 与 **Alpha 预览线** 两条独立
 |---|---|---|
 | **Git 分支** | `feat/rust-perf-engine` | `preview/dsh-0.2.3-alpha.3` |
 | **应用名称 / 包名** | `DSHN` · `dev.dshn.app` | `DSHN Alpha` · `dev.dshn.app.alpha` |
-| **版本号 / `versionCode`** | **`0.4.0-rc.1`** / `40001`（`0.4.x`） | **`0.5.0-alpha.1`** / `50001`（`0.5.x`） |
+| **版本号 / `versionCode`** | **`0.4.0-rc.3`** / `40003`（`0.4.x`） | **`0.5.0-alpha.2`** / `50002`（`0.5.x`） |
 | **内置 DSH 版本** | **`0.2.2-rc.5`** | **`0.2.3-alpha.3`** |
 | **内置工具链** | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` |
 | **OAuth 回调 / 图标** | `dshn://deepseek-account` · 蓝色图标 | `dshn-alpha://deepseek-account` · 紫色渐变图标 |

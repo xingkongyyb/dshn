@@ -3,7 +3,7 @@
 **English** | [简体中文](README.zh.md)
 
 > **Run the full DeepSeek Harness (`@deepseek-ai/dsh`) coding & chat agent natively on Android.**  
-> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.1`** (`dev.dshn.app` · bundled **`DSH 0.2.2-rc.5`**)
+> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.3`** (`dev.dshn.app` · bundled **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**)
 
 DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh), powered by an AArch64 **Rust native core (`libdshn_core.so`)** and **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)**. Built for **Android 11–17 (`arm64-v8a`)**, it requires **no Root by default, no Termux, and no PC setup** — the APK bundles a complete offline Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim `DSH 0.2.2-rc.5` runtime while keeping all functional integrations **outside upstream DSH source** (standard ACP, insert-only `--patch` plugins, and MCP).
 
@@ -60,7 +60,7 @@ Launching DSHN for the first time guides you through a 6-step setup flow (progre
     - **Album / Camera**: Camera capture uses `FileProvider` (**no `CAMERA` permission required**), sending native ACP multimodal vision prompts (`imagePrompt=true` verified on device);
     - **File**: Copies files into the active chat's `uploads/` directory with per-session attachment isolation;
   - **Approval Policy Chip**: Switch between **Ask once (remember in chat)**, **Ask each**, and **Auto-allow**, or revoke trusted tools/chats inline;
-  - **Live Context & Cache Inspector**: Tap the composer percentage ring to inspect context usage (`system` / `tools` / `messages`), **prompt cache hit rate** (overall & last turn), expandable/copyable System Prompt sections, mounted Tools (built-in / MCP), and discovered Skills;
+  - **Live Context, Cache & `tok/s` Speed Inspector**: Tap the composer percentage ring to inspect context usage (`system` / `tools` / `messages`), **prompt cache hit rate** (overall & last turn), **model generation speed (`tok/s`, TTFT, and session average, excluding tool-call wait windows)**, expandable/copyable System Prompt sections, mounted Tools (built-in / MCP), and discovered Skills;
   - Type `/` for slash-command autocomplete.
 
 ### 2. Three Model Credential Routes
@@ -79,8 +79,8 @@ Manage all three routes under **Settings → Model & API key**:
 Accessible via Drawer → **Plugins** or **Settings → Plugins**, backed by DSH `0.2.2-rc.5`'s native `pluginManager`:
 
 - Toggle all 16 bundled official optional plugin packages offline;
-- Install/remove npm or GitHub plugins, or import local `.tgz` / `.tar.gz` / `.zip` archives via Android SAF (magic-byte validation, Zip-Slip defense, 256 MB staging quota, and one-tap cleanup);
-- Ships pure-JS **`pnpm 10.34.9`** offline with automatic prepare-and-retry on `missingPnpm`;
+- Install/remove npm or GitHub plugins, or import local `.tgz` / `.tar.gz` / `.zip` archives via Android SAF (`*/*` picker compatibility for OEM ROMs, streaming `package.json` / `dsh.bundle` pre-validation, ZIP dir/exec permission fixes, Zip-Slip defense, and active-plugin protection during staging cleanup);
+- Ships pure-JS **`pnpm 10.34.9`** offline with automatic offline staging on startup and pnpm v10 build-script approval retry;
 - Every installation path shows an explicit confirmation dialog detailing package name, source, and full-container install script privileges.
 
 ### 4. Rust Native Isolated Terminal
@@ -123,7 +123,7 @@ DSHN ships **RC Stable (default branch)** and **Alpha Preview** as two completel
 |---|---|---|
 | **Git Branch** | `feat/rust-perf-engine` | `preview/dsh-0.2.3-alpha.3` |
 | **App Name / `applicationId`** | `DSHN` · `dev.dshn.app` | `DSHN Alpha` · `dev.dshn.app.alpha` |
-| **Version / `versionCode`** | **`0.4.0-rc.1`** / `40001` (`0.4.x`) | **`0.5.0-alpha.1`** / `50001` (`0.5.x`) |
+| **Version / `versionCode`** | **`0.4.0-rc.3`** / `40003` (`0.4.x`) | **`0.5.0-alpha.2`** / `50002` (`0.5.x`) |
 | **Bundled DSH** | **`0.2.2-rc.5`** | **`0.2.3-alpha.3`** |
 | **Bundled Toolchain** | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` |
 | **OAuth Scheme / Icon** | `dshn://deepseek-account` · Blue icon | `dshn-alpha://deepseek-account` · Violet gradient icon |

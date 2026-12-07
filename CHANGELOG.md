@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0-rc.3 (2026-12-07, feat/rust-perf-engine · DSH 0.2.2-rc.5)
+
+### Added — Context Inspector `tok/s` Speed Telemetry & Stitch Secondary UI Redesign
+- **Generation Speed (`tok/s`) & TTFT in Context Inspector (`ContextInspectorMenu` + `GenerationSpeedTracker`)**:
+  - Added per-session streaming speed tracking (`GenerationSpeedTracker`) reconciled against server-reported `outputTokens`, pausing the active generation clock during `tool_call` windows so long tool executions never dilute model `tok/s`.
+  - Added a clean **`生成速度 xx.x tok/s`** telemetry row (with first-token latency `首字 x.xs` and session average when multiple turns exist) directly inside the Context Details summary card, leaving the main Chat screen untouched.
+- **Secondary Screens Redesign via Google Stitch Design System (`.stitch/DESIGN.md`)**:
+  - Extracted DSHN's native light/dark design language (`DSHN Native Mobile Design System`) into Stitch, generated mobile layouts for all key secondary screens, and translated them into Jetpack Compose while keeping the main Chat screen unchanged:
+    - Upgraded shared secondary UI primitives (`core/ui`: `DshnIconWell`, `DshnHeroCard`, `DshnSegmentedControl`, `SecondaryScaffold`, `SettingsGroup`, `SettingsRow`, `SwitchRow`, `BundledEnvProgressCard`, `CheckRow`, `PermissionTierCards`, `AcpApprovalPolicyCards`).
+    - Redesigned `SettingsHomeScreen`, `PluginsScreen` (bundled `pnpm` ready badge, 2-column install/import card, category segmented filter bar, tonal bundle rows), `ModelSettingsScreen`, `ThirdPartyProvidersSection`, `EnvironmentSettingsScreen` (runtime hero card + 2-column quick controls + bundled `pnpm` health row), `PermissionSettingsScreen`, `BackgroundSettingsScreen`, `DiagnosticsScreen` (framed obsidian console card), `AboutScreen` (with in-app upstream / `bxroot` / `DSH Sugar` acknowledgements), `TerminalScreen` (full-width segmented Ubuntu/Root mode switcher + framed obsidian viewport + ergonomic input dock), `DeviceBridgeScreen` / `DeviceLabScreen` (master control hero card + virtual display standby preview + pill segmented resolution presets), and `SetupScreen` (6-segment top progress bar + step counter pill + sticky bottom action dock).
+
+### Fixed — Bundled Offline `pnpm 10.34.9`, Local Plugin Import & Bridge Self-Healing (R1)
+- **Bundled Offline `pnpm 10.34.9` Auto-Staging (`EnvManager`, `EnvironmentCoordinator`, `RuntimeSessionCoordinator`)**:
+  - Added `isBundledPnpmReady()` and `ensureBundledPnpmInstalled()` to extract APK-bundled `env/pnpm-10.34.9.tgz.bin` offline into `/opt/node24/lib/node_modules/pnpm`, wire `pnpm`/`pnpx` symlinks, and enforce `0755` executable bits.
+  - `ensureRuntimeAssets()` now automatically restores bundled `pnpm` offline if missing on devices upgraded from older environments; `installPluginWithAutoPnpmChain()` and `installPnpm()` prioritize offline APK restoration before falling back to network `npm install -g pnpm@10.34.9`.
+- **Local Plugin Import & Bridge Hardening (`LocalPluginImporter`, `dshn-session-bridge.mjs`, `PluginsScreen`)**:
+  - Changed `OpenDocument` MIME filter to `*/*` so OEM file pickers (e.g. OriginOS) never gray out `.tgz` / `.tar.gz` archives.
+  - Added streaming `.tgz`/`.tar.gz`/`.zip` `package.json` pre-validation (`name` + `dsh.bundle`) with clear diagnostics before invoking `pnpm`, fixed `.zip` intermediate directory `0755` permissions & executable script bits, and protected actively installed local plugins in `root/.dsh/profiles/acp/package.json` during quota eviction and staging cleanup.
+  - Updated `dshn-session-bridge.mjs` to report `pnpmVersion` in `plugins.list`, automatically retry once with `approvedBuilds` when pnpm v10 pauses on build-script approvals after user confirmation, and surface detailed Chinese/English errors.
+- **Bridge SHA-256 Content Self-Healing (Review Item R1)**:
+  - Restored SHA-256 verification of `/opt/dshn` bridge scripts and `dshn-mcp-relay` in `EnvManager.ensureRuntimeAssets()` fast-path (`EnvManifest.stagedAssetSha256`) so same-length tampering inside the container is detected and overwritten from APK assets on startup.
+
 ## 0.4.0-rc.2 (2026-12-05, feat/rust-perf-engine · DSH 0.2.2-rc.5)
 
 ### Fixed — Image attachments
