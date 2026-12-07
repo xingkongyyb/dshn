@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -109,6 +110,11 @@ class EnvironmentCoordinator(
     }
 
     fun isRootfsReady(): Boolean = envManager.isRootfsReady()
+
+    fun isBundledPnpmReady(): Boolean = envManager.isBundledPnpmReady()
+
+    suspend fun ensureBundledPnpmInstalled(force: Boolean = false): Result<Boolean> =
+        withContext(Dispatchers.IO) { envManager.ensureBundledPnpmInstalled(force = force) }
 
     val rootfsDir: java.io.File get() = envManager.rootfs
 

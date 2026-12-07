@@ -422,6 +422,78 @@ class EnvManagerTest {
         env.ensureRuntimeAssets()
         assertTrue(File(rootfs, "opt/dshn/dshn-session-bridge.mjs").isFile)
         assertTrue(openerCalls > callsAfterUpdate)
+
+        // R1 self-healing: same-length content tampering on a staged bridge script must be caught and restored.
+        val callsBeforeTamper = openerCalls
+        val bridgeFile = File(rootfs, "opt/dshn/dshn-session-bridge.mjs")
+        val original = bridgeFile.readText(Charsets.UTF_8)
+        bridgeFile.writeText("// HACKED\n".take(original.length).padEnd(original.length, 'X'))
+        assertEquals(original.length.toLong(), bridgeFile.length())
+        env.ensureRuntimeAssets()
+        assertEquals(original, bridgeFile.readText(Charsets.UTF_8))
+        assertTrue(openerCalls > callsBeforeTamper)
+    }
+
+    @Test
+    fun ensureBundledPnpmInstalledExtractsOfflineArchiveAndCreatesSymlinks() {
+        val filesDir = tmp.newFolder("files-pnpm-offline")
+        val rootfs = setupFakeRootfs(filesDir)
+        val pnpmTgz = buildSimpleTarGz(
+            "package/package.json" to ("""{"name":"pnpm","version":"10.34.9"}""" to 0x1A4),
+            "package/bin/pnpm.cjs" to ("#!/usr/bin/env node\nconsole.log('10.34.9');\n" to 0x1ED),
+            "package/bin/pnpx.cjs" to ("#!/usr/bin/env node\n" to 0x1ED)
+        )
+        val manifestJson = """
+            {
+              "schemaVersion": 1,
+              "bundleVersion": "0.3.2-test",
+              "archives": [
+                {
+                  "id": "pnpm",
+                  "labelZh": "pnpm 10.34.9",
+                  "labelEn": "pnpm 10.34.9",
+                  "assetPath": "env/pnpm-10.34.9.tgz.bin",
+                  "targetSubdir": "opt/node24/lib/node_modules/pnpm",
+                  "stripComponents": 1,
+                  "sizeBytes": ${pnpmTgz.size},
+                  "sha256": "${sha256(pnpmTgz)}"
+                }
+              ],
+              "symlinks": [
+                { "linkPath": "opt/node24/bin/pnpm", "target": "../lib/node_modules/pnpm/bin/pnpm.cjs" },
+                { "linkPath": "opt/node24/bin/pnpx", "target": "../lib/node_modules/pnpm/bin/pnpx.cjs" }
+              ]
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val symlinksCreated = mutableListOf<Pair<String, File>>()
+        val fakePosix = object : TarGzExtractor.PosixFsOps {
+            override fun chmod(file: File, mode: Int) {}
+            override fun symlink(target: String, linkFile: File) {
+                symlinksCreated.add(target to linkFile)
+                linkFile.parentFile?.mkdirs()
+                linkFile.writeText("symlink->$target")
+            }
+        }
+        val env = EnvManager(
+            filesDir = filesDir,
+            assetOpener = { p ->
+                when (p) {
+                    "env/bundle-manifest.json" -> manifestJson
+                    "env/pnpm-10.34.9.tgz.bin" -> pnpmTgz
+                    else -> "// asset:$p\n".toByteArray()
+                }
+            },
+            posixOps = fakePosix
+        )
+
+        assertFalse(env.isBundledPnpmReady())
+        val res = env.ensureBundledPnpmInstalled()
+        assertTrue(res.isSuccess)
+        assertTrue(res.getOrThrow())
+        assertTrue(env.isBundledPnpmReady())
+        assertTrue(File(rootfs, "opt/node24/lib/node_modules/pnpm/bin/pnpm.cjs").isFile)
+        assertTrue(symlinksCreated.any { it.second.name == "pnpm" })
     }
 
     private fun sha256(data: ByteArray): String =

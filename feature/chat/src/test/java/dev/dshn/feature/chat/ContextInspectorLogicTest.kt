@@ -22,4 +22,17 @@ class ContextInspectorLogicTest {
         assertEquals("87.5%", formatCacheHitPercent(0.875))
         assertEquals("100.0%", formatCacheHitPercent(1.2))
     }
+
+    @Test
+    fun formatTokensPerSecondAndLatencyHandleEdgeCases() {
+        assertEquals("-- tok/s", formatTokensPerSecond(null))
+        assertEquals("-- tok/s", formatTokensPerSecond(0.0))
+        assertEquals("-- tok/s", formatTokensPerSecond(Double.NaN))
+        assertEquals("48.5 tok/s", formatTokensPerSecond(48.54))
+        assertEquals("142 tok/s", formatTokensPerSecond(142.3))
+        assertEquals(null, formatLatencySeconds(null))
+        assertEquals(null, formatLatencySeconds(0L))
+        assertEquals("420ms", formatLatencySeconds(420L))
+        assertEquals("1.35s", formatLatencySeconds(1350L))
+    }
 }

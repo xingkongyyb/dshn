@@ -16,6 +16,7 @@ import java.security.MessageDigest
 data class EnvManifest(
     val schemaVersion: Int = 1,
     val assetBundleHash: String = "",
+    val stagedAssetSha256: Map<String, String> = emptyMap(),
     val apkFingerprint: String = "",
     val bundledEnvVersion: String = "",
     val dshVersion: String = "",
@@ -306,6 +307,15 @@ class EnvManager(
             if (dshBinEntry.exists()) {
                 posixOps.chmod(dshBinEntry, 0x1ED) // 0755
             }
+            for (pnpmBinRel in listOf(
+                "opt/node24/lib/node_modules/pnpm/bin/pnpm.cjs",
+                "opt/node24/lib/node_modules/pnpm/bin/pnpx.cjs"
+            )) {
+                val f = File(staging, pnpmBinRel)
+                if (f.exists()) {
+                    posixOps.chmod(f, 0x1ED) // 0755
+                }
+            }
 
             // Install Mozilla CA bundle if bundled and not already present
             if (bundle.caCertAssetPath.isNotBlank()) {
@@ -421,6 +431,9 @@ class EnvManager(
     @Volatile
     private var envInitialized: Boolean = false
 
+    @Volatile
+    private var cachedHasBundledPnpm: Boolean? = null
+
     private fun ensureEnvInitialized() {
         if (envInitialized) return
         synchronized(this) {
@@ -442,6 +455,112 @@ class EnvManager(
 
     fun isRootfsReady(): Boolean = File(rootfs, "bin/sh").exists() && File(rootfs, "opt/node24/bin/node").exists()
 
+    fun isBundledPnpmReady(): Boolean {
+        val pnpmCjs = File(rootfs, "opt/node24/lib/node_modules/pnpm/bin/pnpm.cjs")
+        val pnpmLink = File(rootfs, "opt/node24/bin/pnpm")
+        return pnpmCjs.isFile && pnpmLink.exists()
+    }
+
+    /**
+     * Extracts the APK-bundled offline `pnpm` tarball into `/opt/node24/lib/node_modules/pnpm`
+     * and wires `/opt/node24/bin/pnpm` + `/opt/node24/bin/pnpx` symlinks without requiring network.
+     *
+     * Returns `Result.success(true)` when pnpm is ready (already present or extracted from APK),
+     * or `Result.success(false)` if this APK was built without bundled env assets.
+     */
+    fun ensureBundledPnpmInstalled(force: Boolean = false): Result<Boolean> = runCatching {
+        ensureEnvInitialized()
+        if (!isRootfsReady()) return@runCatching false
+
+        val pnpmEntry = File(rootfs, "opt/node24/lib/node_modules/pnpm/bin/pnpm.cjs")
+        val pnpxEntry = File(rootfs, "opt/node24/lib/node_modules/pnpm/bin/pnpx.cjs")
+        val pnpmLink = File(rootfs, "opt/node24/bin/pnpm")
+        val pnpxLink = File(rootfs, "opt/node24/bin/pnpx")
+
+        if (!force && pnpmEntry.isFile) {
+            posixOps.chmod(pnpmEntry, 0x1ED)
+            if (pnpxEntry.isFile) posixOps.chmod(pnpxEntry, 0x1ED)
+            if (!pnpmLink.exists()) {
+                pnpmLink.parentFile?.mkdirs()
+                posixOps.symlink("../lib/node_modules/pnpm/bin/pnpm.cjs", pnpmLink)
+            }
+            if (!pnpxLink.exists() && pnpxEntry.isFile) {
+                pnpxLink.parentFile?.mkdirs()
+                posixOps.symlink("../lib/node_modules/pnpm/bin/pnpx.cjs", pnpxLink)
+            }
+            if (pnpmLink.exists()) return@runCatching true
+        }
+
+        val bundle = loadBundledManifest() ?: return@runCatching false
+        val pnpmArchive = bundle.archives.firstOrNull { it.id == "pnpm" } ?: return@runCatching false
+        val nodeModulesDir = File(rootfs, "opt/node24/lib/node_modules").apply { mkdirs() }
+        val targetDir = File(rootfs, pnpmArchive.targetSubdir.ifBlank { "opt/node24/lib/node_modules/pnpm" })
+        val stagingDir = File(nodeModulesDir, ".pnpm.staging-${System.currentTimeMillis()}")
+        stagingDir.mkdirs()
+
+        try {
+            val isZstd = pnpmArchive.assetPath.endsWith(".zst", ignoreCase = true) ||
+                pnpmArchive.assetPath.endsWith(".zst.bin", ignoreCase = true)
+            val apkSlice = if (DshnNativeCore.isAvailable) assetApkSliceOpener?.invoke(pnpmArchive.assetPath) else null
+            if (apkSlice != null) {
+                val (apkPath, startOffset, declaredLen) = apkSlice
+                DshnNativeCore.extractTarFile(
+                    archivePath = apkPath,
+                    offsetBytes = startOffset,
+                    lengthBytes = declaredLen,
+                    destDir = stagingDir.absolutePath,
+                    stripComponents = pnpmArchive.stripComponents,
+                    expectedSha256 = pnpmArchive.sha256.ifBlank { null },
+                    isZstd = isZstd,
+                    callback = null
+                )
+            } else {
+                val stream = openAssetStream(pnpmArchive.assetPath) ?: return@runCatching false
+                TarGzExtractor.extract(
+                    gzipStream = stream,
+                    destDir = stagingDir,
+                    stripComponents = pnpmArchive.stripComponents,
+                    expectedSha256 = pnpmArchive.sha256.ifBlank { null },
+                    posixOps = posixOps
+                )
+            }
+
+            val stagedPnpmCjs = File(stagingDir, "bin/pnpm.cjs")
+            check(stagedPnpmCjs.isFile) { "Bundled pnpm archive missing bin/pnpm.cjs" }
+            posixOps.chmod(stagedPnpmCjs, 0x1ED)
+            val stagedPnpxCjs = File(stagingDir, "bin/pnpx.cjs")
+            if (stagedPnpxCjs.isFile) posixOps.chmod(stagedPnpxCjs, 0x1ED)
+
+            val backupDir = File(nodeModulesDir, ".pnpm.old-${System.currentTimeMillis()}")
+            val hadExisting = targetDir.exists()
+            if (hadExisting) {
+                check(targetDir.renameTo(backupDir)) { "Failed to rotate old pnpm directory" }
+            }
+            if (!stagingDir.renameTo(targetDir)) {
+                if (hadExisting && backupDir.exists()) backupDir.renameTo(targetDir)
+                error("Failed to commit staged pnpm into ${targetDir.absolutePath}")
+            }
+            if (backupDir.exists()) backupDir.deleteRecursively()
+
+            val pnpmSymlinks = bundle.symlinks.filter { it.linkPath.endsWith("/pnpm") || it.linkPath.endsWith("/pnpx") }
+                .ifEmpty {
+                    listOf(
+                        BundledSymlinkSpec("opt/node24/bin/pnpm", "../lib/node_modules/pnpm/bin/pnpm.cjs"),
+                        BundledSymlinkSpec("opt/node24/bin/pnpx", "../lib/node_modules/pnpm/bin/pnpx.cjs")
+                    )
+                }
+            for (link in pnpmSymlinks) {
+                val lf = File(rootfs, link.linkPath)
+                lf.parentFile?.mkdirs()
+                posixOps.symlink(link.target, lf)
+            }
+            isBundledPnpmReady()
+        } catch (t: Throwable) {
+            stagingDir.deleteRecursively()
+            throw t
+        }
+    }
+
     fun ensureRuntimeAssets(force: Boolean = false): EnvManifest {
         ensureEnvInitialized()
         val current = loadManifest()
@@ -455,10 +574,13 @@ class EnvManager(
         val opener = assetOpener
         val apkStamp = runCatching { apkFingerprintProvider() }.getOrDefault("")
         val nativeRelaySrc = nativeLibDir?.let { File(it, "libdshn_mcp_relay.so") }
-        // Fast path on steady cold boots: when the APK fingerprint matches the persisted manifest and
-        // every staged asset/resolv.conf is present and non-empty, skip redundant APK reads & SHA-256
-        // across both :app and :runtime startup paths.
+        val pnpmReadyNow = isBundledPnpmReady()
+        val needsBundledPnpmCheck = !pnpmReadyNow && hasBundledPnpmArchive()
+        // Fast path on steady cold boots: when the APK fingerprint matches the persisted manifest,
+        // bundled pnpm is already wired, and every staged /opt/dshn file matches its recorded
+        // SHA-256 (self-healing any in-container edits to bridge scripts), skip APK re-reads.
         if (!force &&
+            !needsBundledPnpmCheck &&
             apkStamp.isNotEmpty() &&
             current.rootfsReady &&
             current.assetBundleHash.isNotEmpty() &&
@@ -466,12 +588,17 @@ class EnvManager(
             current.dshVersion.isNotEmpty() &&
             current.nodeVersion.isNotEmpty() &&
             manifestFile.exists() &&
-            hasAllStagedAssetsOnDisk(optDshn, opener != null, nativeRelaySrc)
+            hasAllStagedAssetsOnDisk(optDshn, opener != null, nativeRelaySrc, current.stagedAssetSha256)
         ) {
             return current
         }
 
+        if (needsBundledPnpmCheck) {
+            runCatching { ensureBundledPnpmInstalled() }
+        }
+
         val digest = MessageDigest.getInstance("SHA-256")
+        val recordedHashes = LinkedHashMap<String, String>()
         var anyFileChanged = false
         if (opener != null) {
             for ((assetName, executable) in BUNDLED_ASSETS) {
@@ -485,6 +612,7 @@ class EnvManager(
                 }
                 digest.update(assetName.toByteArray(Charsets.UTF_8))
                 digest.update(bytes)
+                recordedHashes[assetName] = sha256Hex(bytes)
                 val target = File(optDshn, assetName)
                 if (!target.exists() || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {
                     writeFsyncAtomic(target, bytes)
@@ -511,6 +639,7 @@ class EnvManager(
             nativeRelayDst.setReadable(true, false)
             digest.update("dshn-mcp-relay".toByteArray(Charsets.UTF_8))
             digest.update(srcBytes)
+            recordedHashes["dshn-mcp-relay"] = sha256Hex(srcBytes)
         }
 
         ensureResolvConf()
@@ -523,6 +652,7 @@ class EnvManager(
         val nextNodeVer = nodePkgVer.ifEmpty { current.nodeVersion }
         val unchanged = current.rootfsReady &&
             current.assetBundleHash == bundleHash &&
+            current.stagedAssetSha256 == recordedHashes &&
             current.apkFingerprint == apkStamp &&
             current.dshVersion == nextDshVer &&
             current.nodeVersion == nextNodeVer &&
@@ -535,6 +665,7 @@ class EnvManager(
         }
         val updated = current.copy(
             assetBundleHash = bundleHash,
+            stagedAssetSha256 = recordedHashes,
             apkFingerprint = apkStamp,
             dshVersion = nextDshVer,
             nodeVersion = nextNodeVer,
@@ -545,20 +676,38 @@ class EnvManager(
         return updated
     }
 
+    private fun hasBundledPnpmArchive(): Boolean {
+        cachedHasBundledPnpm?.let { return it }
+        val result = loadBundledManifest()?.archives?.any { it.id == "pnpm" } == true
+        cachedHasBundledPnpm = result
+        return result
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     private fun hasAllStagedAssetsOnDisk(
         optDshn: File,
         hasBundledAssets: Boolean,
-        nativeRelaySrc: File?
+        nativeRelaySrc: File?,
+        expectedHashes: Map<String, String>
     ): Boolean {
         if (hasBundledAssets) {
+            if (expectedHashes.isEmpty()) return false
             for ((assetName, _) in BUNDLED_ASSETS) {
                 val f = File(optDshn, assetName)
+                val expected = expectedHashes[assetName] ?: return false
                 if (!f.isFile || f.length() <= 0L) return false
+                val actual = runCatching { sha256Hex(f.readBytes()) }.getOrNull() ?: return false
+                if (actual != expected) return false
             }
         }
         if (nativeRelaySrc != null && nativeRelaySrc.isFile) {
             val relay = File(optDshn, "dshn-mcp-relay")
+            val expected = expectedHashes["dshn-mcp-relay"] ?: return false
             if (!relay.isFile || relay.length() != nativeRelaySrc.length()) return false
+            val actual = runCatching { sha256Hex(relay.readBytes()) }.getOrNull() ?: return false
+            if (actual != expected) return false
         }
         val resolv = File(rootfs, "etc/resolv.conf")
         if (!resolv.isFile || resolv.length() <= 0L) return false

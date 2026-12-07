@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.runtime.ContextBreakdown
+import dev.dshn.app.runtime.ContextGenerationSpeed
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.ContextSectionInfo
 import dev.dshn.app.runtime.ContextSkillInfo
@@ -76,6 +78,20 @@ internal fun formatCompactTokens(tokens: Long): String = when {
 internal fun formatCacheHitPercent(rate: Double?): String {
     if (rate == null || rate.isNaN() || rate.isInfinite()) return "--"
     return String.format(Locale.US, "%.1f%%", (rate.coerceIn(0.0, 1.0)) * 100.0)
+}
+
+internal fun formatTokensPerSecond(tps: Double?): String {
+    if (tps == null || tps.isNaN() || tps.isInfinite() || tps <= 0.0) return "-- tok/s"
+    return if (tps >= 100.0) {
+        String.format(Locale.US, "%.0f tok/s", tps)
+    } else {
+        String.format(Locale.US, "%.1f tok/s", tps)
+    }
+}
+
+internal fun formatLatencySeconds(ms: Long?): String? {
+    if (ms == null || ms <= 0L) return null
+    return if (ms < 1000L) "${ms}ms" else String.format(Locale.US, "%.2fs", ms / 1000.0)
 }
 
 @Composable
@@ -188,7 +204,7 @@ internal fun ContextUsageMenuChip(
                     }
                 }
 
-                // Summary card: Context usage + Cache hit rate + token breakdown
+                // Summary card: Context usage + Cache hit rate + Generation speed (tok/s) + token breakdown
                 ContextSummaryCard(
                     used = effectiveUsed,
                     size = effectiveSize,
@@ -196,7 +212,8 @@ internal fun ContextUsageMenuChip(
                     ringColor = ringColor,
                     breakdown = snapshot?.breakdown ?: ContextBreakdown(),
                     tokenUsage = snapshot?.tokenUsage ?: ContextTokenUsage(),
-                    lastTurnUsage = snapshot?.lastTurnUsage
+                    lastTurnUsage = snapshot?.lastTurnUsage,
+                    generationSpeed = snapshot?.generationSpeed
                 )
 
                 // Error banner (non-blocking if cached snapshot exists)
@@ -306,7 +323,8 @@ private fun ContextSummaryCard(
     ringColor: Color,
     breakdown: ContextBreakdown,
     tokenUsage: ContextTokenUsage,
-    lastTurnUsage: ContextTokenUsage?
+    lastTurnUsage: ContextTokenUsage?,
+    generationSpeed: ContextGenerationSpeed?
 ) {
     val semantic = LocalDshnColors.current
     val sessionHitRate = tokenUsage.resolvedCacheHitRate()
@@ -316,6 +334,13 @@ private fun ContextSummaryCard(
         primaryHitRate == null -> PillTone.NEUTRAL
         primaryHitRate >= 0.70 -> PillTone.SUCCESS
         primaryHitRate >= 0.35 -> PillTone.INFO
+        else -> PillTone.WARNING
+    }
+    val primaryTps = generationSpeed?.primaryTokensPerSecond()
+    val speedTone = when {
+        primaryTps == null -> PillTone.NEUTRAL
+        primaryTps >= 40.0 -> PillTone.SUCCESS
+        primaryTps >= 15.0 -> PillTone.INFO
         else -> PillTone.WARNING
     }
 
@@ -363,6 +388,61 @@ private fun ContextSummaryCard(
                         tone = hitTone
                     )
                 }
+            }
+
+            // Generation speed (tok/s) & TTFT row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("context_speed_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = tr("生成速度", "Speed"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    val ttftText = formatLatencySeconds(generationSpeed?.lastTurnTtftMs)
+                    val avgTps = generationSpeed?.sessionTokensPerSecond
+                    val extraMeta = buildString {
+                        if (ttftText != null) {
+                            append(tr("首字 ", "TTFT "))
+                            append(ttftText)
+                        }
+                        if (avgTps != null && primaryTps != null && kotlin.math.abs(avgTps - primaryTps) >= 1.5) {
+                            if (isNotEmpty()) append(" · ")
+                            append(tr("均 ", "Avg "))
+                            append(formatTokensPerSecond(avgTps))
+                        }
+                    }
+                    if (extraMeta.isNotEmpty()) {
+                        Text(
+                            text = extraMeta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                StatusPill(
+                    text = formatTokensPerSecond(primaryTps),
+                    tone = speedTone,
+                    modifier = Modifier.testTag("context_speed_pill")
+                )
             }
 
             // Token breakdown bar when available

@@ -154,6 +154,7 @@ class RuntimeSessionCoordinator(
     private val pendingPermissionsBySession = LinkedHashMap<String, ArrayDeque<PendingAcpPermissionUi>>()
     private val pendingQuestionsBySession = LinkedHashMap<String, ArrayDeque<UserQuestionRequest>>()
     private val permissionApprovalStore = AcpPermissionApprovalStore()
+    private val speedTracker = GenerationSpeedTracker()
     private var attachedRestartCount: Int = -1
     private var currentStreamSessionId: String? = null
     private var saveApiKeyJob: Job? = null
@@ -560,6 +561,11 @@ class RuntimeSessionCoordinator(
                     is RuntimeCallbackEvent.PromptCompleted -> {
                         val hadStreamOutput = ev.sessionId == currentStreamSessionId &&
                             (streamTextBuf.isNotEmpty() || streamThinkBuf.isNotEmpty() || streamTools.isNotEmpty() || streamImages.isNotEmpty())
+                        if (ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
+                            speedTracker.onTurnCompleted(ev.sessionId)
+                        } else {
+                            speedTracker.onTurnAborted(ev.sessionId)
+                        }
                         streamingSessions.remove(ev.sessionId)
                         clearPendingForSession(ev.sessionId, cancelOnRuntime = false)
                         if (ev.sessionId == currentStreamSessionId) {
@@ -604,10 +610,14 @@ class RuntimeSessionCoordinator(
                             } else {
                                 note?.let { appendSystemMessage(it, isError = noteIsError) }
                             }
+                            if (ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
+                                refreshContextSpeedSilently(ev.sessionId)
+                            }
                         }
                         refreshSessions()
                     }
                     is RuntimeCallbackEvent.InterruptedTurnUnknown -> {
+                        speedTracker.onTurnAborted(ev.sessionId)
                         streamingSessions.remove(ev.sessionId)
                         _sessionAttached.value = false
                         pendingPermissionsBySession.clear()
@@ -1295,7 +1305,13 @@ class RuntimeSessionCoordinator(
             val res = runCatching { runtimeController.inspectContextFromBridge(sid) }
             if (gen != contextInspectGen || sid != _activeSessionId.value) return@launch
             res.onSuccess { snap ->
-                _contextInspect.value = snap
+                val resolvedSid = snap.sessionId ?: sid
+                val speed = speedTracker.reconcileWithInspect(
+                    sessionId = resolvedSid,
+                    tokenUsage = snap.tokenUsage,
+                    lastTurnUsage = snap.lastTurnUsage
+                )
+                _contextInspect.value = snap.copy(generationSpeed = speed)
                 if (snap.contextWindow > 0L && _usageSize.value == 0L) {
                     _usageSize.value = snap.contextWindow
                 }
@@ -1306,6 +1322,32 @@ class RuntimeSessionCoordinator(
                 _contextInspectError.value = err.message ?: t("读取上下文详情失败", "Failed to inspect context")
             }
             _contextInspectLoading.value = false
+        }
+    }
+
+    /**
+     * Silently refreshes the context snapshot right after a turn completes so exact server-reported
+     * output tokens are immediately reconciled with the measured stream duration (`tok/s`).
+     */
+    private fun refreshContextSpeedSilently(sessionId: String) {
+        if (!isRuntimeUsable() || sessionId.isBlank()) return
+        val gen = ++contextInspectGen
+        scope.launch {
+            val snap = runCatching { runtimeController.inspectContextFromBridge(sessionId) }.getOrNull()
+                ?: return@launch
+            if (gen != contextInspectGen || sessionId != _activeSessionId.value) return@launch
+            val speed = speedTracker.reconcileWithInspect(
+                sessionId = snap.sessionId ?: sessionId,
+                tokenUsage = snap.tokenUsage,
+                lastTurnUsage = snap.lastTurnUsage
+            )
+            _contextInspect.value = snap.copy(generationSpeed = speed)
+            if (snap.contextWindow > 0L && _usageSize.value == 0L) {
+                _usageSize.value = snap.contextWindow
+            }
+            if (snap.usedTokens > 0L) {
+                _usageUsed.value = snap.usedTokens
+            }
         }
     }
 
@@ -1416,23 +1458,31 @@ class RuntimeSessionCoordinator(
             return applyPluginInstallResult(firstAct, trimmed)
         }
 
-        banner(
-            t(
-                "首次安装外部插件：正在联网准备插件安装工具 pnpm（约需 1 分钟）…",
-                "Installing an external plugin for the first time: preparing pnpm over the network (about 1 minute)…"
+        // Try extracting the APK-bundled offline pnpm first (instant, no network required);
+        // fall back to container npm install only for developer builds without bundled env assets.
+        val bundledPnpmRes = environmentCoordinator.ensureBundledPnpmInstalled()
+        val preparedOffline = bundledPnpmRes.getOrDefault(false)
+        if (!preparedOffline) {
+            banner(
+                t(
+                    "正在联网准备插件安装工具 pnpm（约需 1 分钟）…",
+                    "Preparing pnpm over the network (about 1 minute)…"
+                )
             )
-        )
-        val pnpmRes = runCatching { installPnpmCore() }
-        val pnpmAct = pnpmRes.getOrNull()
-        if (pnpmRes.isFailure || pnpmAct?.ok != true) {
-            val diagnostic = pnpmAct?.diagnostic ?: pnpmRes.exceptionOrNull()?.message
-            val msg = t(
-                "准备 pnpm 失败，插件未安装" + (diagnostic?.let { "：$it" } ?: ""),
-                "Failed to prepare pnpm, plugin was not installed" + (diagnostic?.let { ": $it" } ?: "")
-            )
-            _pluginsError.value = msg
-            banner(msg)
-            return false
+            val pnpmRes = runCatching { installPnpmCore() }
+            val pnpmAct = pnpmRes.getOrNull()
+            if (pnpmRes.isFailure || pnpmAct?.ok != true) {
+                val diagnostic = pnpmAct?.diagnostic ?: pnpmRes.exceptionOrNull()?.message
+                val msg = t(
+                    "准备 pnpm 失败，插件未安装" + (diagnostic?.let { "：$it" } ?: ""),
+                    "Failed to prepare pnpm, plugin was not installed" + (diagnostic?.let { ": $it" } ?: "")
+                )
+                _pluginsError.value = msg
+                banner(msg)
+                return false
+            }
+        } else {
+            banner(t("已从安装包离线释放内置 pnpm，继续安装插件…", "Restored bundled pnpm offline; continuing install…"))
         }
         // Refresh plugin snapshot right away so pnpmAvailable flips true even if the retry fails.
         refreshPlugins()
@@ -1522,15 +1572,20 @@ class RuntimeSessionCoordinator(
         if (!_pluginsBusyName.compareAndSet(null, "__pnpm__")) return
         scope.launch {
             _pluginsError.value = null
-            banner(t("正在容器内安装 pnpm，请稍候…", "Installing pnpm inside container…"))
+            banner(t("正在准备内置 pnpm，请稍候…", "Preparing bundled pnpm…"))
             val res = try {
-                runCatching { installPnpmCore() }
+                val offline = environmentCoordinator.ensureBundledPnpmInstalled(force = true)
+                if (offline.getOrDefault(false)) {
+                    Result.success(PluginActionResult(ok = true, application = "ready", diagnostic = "bundled pnpm restored offline"))
+                } else {
+                    runCatching { installPnpmCore() }
+                }
             } finally {
                 _pluginsBusyName.value = null
             }
             res.onSuccess { act ->
                 if (act.ok) {
-                    banner(t("pnpm 安装完成，现在可以安装按需/第三方插件", "pnpm installed. You can now install plugins."))
+                    banner(t("内置 pnpm 已就绪，现在可以安装按需与本地插件", "pnpm is ready. You can now install plugins."))
                     refreshPlugins()
                 } else {
                     val msg = act.diagnostic ?: t("pnpm 安装失败", "Failed to install pnpm")
@@ -1733,6 +1788,7 @@ class RuntimeSessionCoordinator(
 
         val assistantId = "asst-${UUID.randomUUID()}"
         streamingSessions.add(sid)
+        speedTracker.onTurnStarted(sid)
         if (trackFastHandoff) {
             inFlightFastChatHandoffSessionId = sid
         }
@@ -2150,17 +2206,23 @@ class RuntimeSessionCoordinator(
         val activeSid = _activeSessionId.value
         val u = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return
         val type = u["type"]?.jsonPrimitive?.contentOrNull
-        // Record tool_call metadata for EVERY session (including background chats) so any subsequent
-        // ACP session/request_permission (which only carries toolCallId) resolves its real tool name & args.
-        if (type == "tool_call") {
-            val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val title = u["title"]?.jsonPrimitive?.contentOrNull
-            permissionApprovalStore.recordToolCall(
-                sessionId = sessionId.ifBlank { activeSid.orEmpty() },
-                toolCallId = id,
-                title = title,
-                rawInput = u["rawInput"]
-            )
+        val effectiveSid = sessionId.ifBlank { activeSid.orEmpty() }
+        // Record tool_call metadata & generation speed timing for EVERY session (including background chats)
+        when (type) {
+            "agent_message_chunk", "agent_thought_chunk" -> {
+                if (effectiveSid.isNotEmpty()) speedTracker.onModelOutputChunk(effectiveSid)
+            }
+            "tool_call" -> {
+                if (effectiveSid.isNotEmpty()) speedTracker.onToolCallStarted(effectiveSid)
+                val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val title = u["title"]?.jsonPrimitive?.contentOrNull
+                permissionApprovalStore.recordToolCall(
+                    sessionId = effectiveSid,
+                    toolCallId = id,
+                    title = title,
+                    rawInput = u["rawInput"]
+                )
+            }
         }
         if (sessionId.isNotEmpty() && activeSid != null && sessionId != activeSid) {
             return

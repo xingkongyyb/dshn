@@ -74,6 +74,21 @@ data class ContextSkillInfo(
 )
 
 @Serializable
+data class ContextGenerationSpeed(
+    val lastTurnTokensPerSecond: Double? = null,
+    val sessionTokensPerSecond: Double? = null,
+    val lastTurnOutputTokens: Long = 0L,
+    val lastTurnDurationMs: Long = 0L,
+    val lastTurnTtftMs: Long? = null
+) {
+    fun primaryTokensPerSecond(): Double? {
+        val last = lastTurnTokensPerSecond?.takeIf { it.isFinite() && it > 0.0 }
+        if (last != null) return last
+        return sessionTokensPerSecond?.takeIf { it.isFinite() && it > 0.0 }
+    }
+}
+
+@Serializable
 data class ContextInspectSnapshot(
     val sessionId: String? = null,
     val cwd: String? = null,
@@ -83,6 +98,7 @@ data class ContextInspectSnapshot(
     val breakdown: ContextBreakdown = ContextBreakdown(),
     val tokenUsage: ContextTokenUsage = ContextTokenUsage(),
     val lastTurnUsage: ContextTokenUsage? = null,
+    val generationSpeed: ContextGenerationSpeed? = null,
     val systemPrompt: ContextSystemPromptInfo = ContextSystemPromptInfo(),
     val tools: List<ContextToolInfo> = emptyList(),
     val skills: List<ContextSkillInfo> = emptyList()
@@ -126,6 +142,7 @@ data class PluginsListSnapshot(
     val available: Boolean = false,
     val hmrEnabled: Boolean = false,
     val pnpmAvailable: Boolean = false,
+    val pnpmVersion: String? = null,
     val profile: String = "acp",
     val bundles: List<PluginBundleInfo> = emptyList(),
     val error: String? = null

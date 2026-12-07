@@ -95,6 +95,17 @@ function checkPnpmAvailable() {
   return false;
 }
 
+function readBundledPnpmVersion() {
+  try {
+    const pkgPath = "/opt/node24/lib/node_modules/pnpm/package.json";
+    if (!fs.existsSync(pkgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    return typeof raw?.version === "string" && raw.version.trim() ? raw.version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 function pickLocalizedMeta(bundle, locale) {
   const wantZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
   const meta = bundle?.meta ?? {};
@@ -441,6 +452,7 @@ export function apply(ctx) {
   async function listPlugins(locale) {
     const pm = ctx.get("pluginManager");
     const pnpmAvailable = checkPnpmAvailable();
+    const pnpmVersion = pnpmAvailable ? readBundledPnpmVersion() : null;
     const hmrEnabled = Boolean(ctx.get("hmr"));
     if (!pm || typeof pm.listBundles !== "function") {
       return {
@@ -448,6 +460,7 @@ export function apply(ctx) {
         available: false,
         hmrEnabled,
         pnpmAvailable,
+        pnpmVersion,
         profile: "acp",
         bundles: [],
         error: "pluginManager service is not loaded",
@@ -492,6 +505,7 @@ export function apply(ctx) {
       available: true,
       hmrEnabled,
       pnpmAvailable,
+      pnpmVersion,
       profile: "acp",
       bundles,
     };
@@ -768,7 +782,16 @@ export function apply(ctx) {
               diagnostic: "pnpm is not installed in the container (/opt/node24/bin/pnpm missing)",
             });
           }
-          const res = await pm.installBundle(spec, { enabled: params.enabled !== false });
+          let res = await pm.installBundle(spec, { enabled: params.enabled !== false });
+          // User already explicitly approved install/build scripts in DSHN's confirmation dialog;
+          // if pnpm v10 blocked on pending build approvals, retry once with those builds approved.
+          const pendingBuilds = Array.isArray(res?.pendingBuilds) ? res.pendingBuilds.filter(Boolean) : [];
+          if ((res?.application === "failed" || res?.application === "cancelled") && pendingBuilds.length > 0) {
+            res = await pm.installBundle(spec, {
+              enabled: params.enabled !== false,
+              approvedBuilds: pendingBuilds,
+            });
+          }
           const appState = String(res?.application ?? "unknown");
           const ok = appState !== "failed" && appState !== "cancelled";
           const pkgOut = typeof res?.packageResult?.output === "string" ? res.packageResult.output.trim() : "";
@@ -778,13 +801,20 @@ export function apply(ctx) {
               ? "Package does not declare a DSH bundle manifest (missing package.json dsh.bundle)"
               : errCode === "incompatible-version"
                 ? "Plugin package version is incompatible with current DSH runtime"
-                : null;
+                : errCode === "already-installed"
+                  ? "This plugin is already installed in the current profile"
+                  : errCode === "invalid-spec"
+                    ? `Invalid plugin spec: ${spec}`
+                    : errCode === "ambiguous-install"
+                      ? "Installed archive did not resolve to a single plugin package"
+                      : null;
           const diag =
             friendlyCode ??
             res?.diagnostic ??
-            res?.error?.message ??
+            (typeof res?.error?.message === "string" && res.error.message.trim() ? res.error.message.trim().slice(-600) : null) ??
+            (pkgOut ? pkgOut.slice(-600) : null) ??
             errCode ??
-            (pkgOut ? pkgOut.slice(-450) : null);
+            null;
           return reply({
             ok,
             name: typeof res?.target === "string" ? res.target : spec,
