@@ -59,6 +59,8 @@ import dev.dshn.app.security.AdbArgvPolicy
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.core.ui.AppStrings
 import dev.dshn.core.ui.CopyableCodeBox
+import dev.dshn.core.ui.DshnHeroCard
+import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.DshnSectionCard
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
@@ -167,95 +169,88 @@ fun DeviceLabScreen(
 
     SecondaryScaffold(
         title = tr("设备桥调试台", "Device bridge lab"),
+        subtitle = tr("ADB / Root / 审计链路手动点测", "ADB / Root / Audit manual harness"),
         onBack = onBack
     ) { inner ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = semantic.heroBg,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                DshnHeroCard(highlighted = true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.DeveloperBoard,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                        DshnIconWell(
+                            icon = Icons.Default.DeveloperBoard,
+                            tint = MaterialTheme.colorScheme.primary,
+                            size = 42.dp,
+                            cornerRadius = 13.dp,
+                            iconSize = 21.dp
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                strings.labTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    strings.labTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    strings.labSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                strings.labSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            StatusPill(
-                                text = if (settings.bridgeEnabled) "MCP: ON" else "MCP: OFF",
-                                tone = if (settings.bridgeEnabled) PillTone.SUCCESS else PillTone.NEUTRAL,
-                                showDot = true
-                            )
-                            StatusPill(
-                                text = when {
-                                    adbProbe.authorized -> "ADB: AUTHORIZED"
-                                    !settings.lastAdbEndpoint.isNullOrBlank() -> "ADB: ${settings.lastAdbEndpoint}"
-                                    else -> "ADB: UNCONFIGURED"
-                                },
-                                tone = when {
-                                    adbProbe.authorized -> PillTone.SUCCESS
-                                    !settings.lastAdbEndpoint.isNullOrBlank() -> PillTone.INFO
-                                    else -> PillTone.WARNING
-                                },
-                                showDot = true
-                            )
-                            StatusPill(
-                                text = if (settings.requirePerCallConfirmation) "Confirm: ON" else "Confirm: OFF",
-                                tone = if (settings.requirePerCallConfirmation) PillTone.INFO else PillTone.WARNING
-                            )
-                            StatusPill(
-                                text = if (accConnected) "Acc: ON" else "Acc: OFF (Skipped)",
-                                tone = PillTone.NEUTRAL
-                            )
-                            StatusPill(
-                                text = when (rootAuth.status) {
-                                    RootAuthStatus.AUTHORIZED -> "Root: AUTHORIZED"
-                                    RootAuthStatus.NO_SU_BINARY -> "Root: NO SU"
-                                    RootAuthStatus.DENIED -> "Root: DENIED"
-                                    RootAuthStatus.REVOKED -> "Root: REVOKED"
-                                    else -> "Root: LOCKED"
-                                },
-                                tone = when (rootAuth.status) {
-                                    RootAuthStatus.AUTHORIZED -> PillTone.SUCCESS
-                                    RootAuthStatus.DENIED, RootAuthStatus.ERROR -> PillTone.ERROR
-                                    else -> PillTone.NEUTRAL
-                                },
-                                showDot = true
-                            )
-                        }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPill(
+                            text = if (settings.bridgeEnabled) "MCP: ON" else "MCP: OFF",
+                            tone = if (settings.bridgeEnabled) PillTone.SUCCESS else PillTone.NEUTRAL,
+                            showDot = true
+                        )
+                        StatusPill(
+                            text = when {
+                                adbProbe.authorized -> "ADB: AUTHORIZED"
+                                !settings.lastAdbEndpoint.isNullOrBlank() -> "ADB: ${settings.lastAdbEndpoint}"
+                                else -> "ADB: UNCONFIGURED"
+                            },
+                            tone = when {
+                                adbProbe.authorized -> PillTone.SUCCESS
+                                !settings.lastAdbEndpoint.isNullOrBlank() -> PillTone.INFO
+                                else -> PillTone.WARNING
+                            },
+                            showDot = true
+                        )
+                        StatusPill(
+                            text = if (settings.requirePerCallConfirmation) "Confirm: ON" else "Confirm: OFF",
+                            tone = if (settings.requirePerCallConfirmation) PillTone.INFO else PillTone.WARNING
+                        )
+                        StatusPill(
+                            text = if (accConnected) "Acc: ON" else "Acc: OFF (Skipped)",
+                            tone = PillTone.NEUTRAL
+                        )
+                        StatusPill(
+                            text = when (rootAuth.status) {
+                                RootAuthStatus.AUTHORIZED -> "Root: AUTHORIZED"
+                                RootAuthStatus.NO_SU_BINARY -> "Root: NO SU"
+                                RootAuthStatus.DENIED -> "Root: DENIED"
+                                RootAuthStatus.REVOKED -> "Root: REVOKED"
+                                else -> "Root: LOCKED"
+                            },
+                            tone = when (rootAuth.status) {
+                                RootAuthStatus.AUTHORIZED -> PillTone.SUCCESS
+                                RootAuthStatus.DENIED, RootAuthStatus.ERROR -> PillTone.ERROR
+                                else -> PillTone.NEUTRAL
+                            },
+                            showDot = true
+                        )
                     }
                 }
             }

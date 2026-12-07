@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>设备桥与 Root - DSHN</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary-fixed-variant": "#394665",
+            "on-primary-container": "#fffbff",
+            "on-secondary-container": "#525f7e",
+            "inverse-primary": "#bac3ff",
+            "on-tertiary-fixed-variant": "#005048",
+            "primary": "#284adf",
+            "on-tertiary-fixed": "#00201c",
+            "on-surface-variant": "#444655",
+            "surface-tint": "#2b4de1",
+            "outline": "#747687",
+            "on-primary-fixed-variant": "#0031c6",
+            "tertiary-fixed": "#8ef4e4",
+            "secondary": "#515e7e",
+            "surface-variant": "#e1e2e6",
+            "inverse-on-surface": "#eff1f5",
+            "on-error": "#ffffff",
+            "surface-container": "#edeef2",
+            "on-surface": "#191c1f",
+            "on-primary-fixed": "#001159",
+            "tertiary-fixed-dim": "#71d8c8",
+            "surface-bright": "#f8f9fd",
+            "on-tertiary-container": "#f4fffb",
+            "on-tertiary": "#ffffff",
+            "surface-container-high": "#e7e8ec",
+            "primary-fixed-dim": "#bac3ff",
+            "error": "#ba1a1a",
+            "surface-container-highest": "#e1e2e6",
+            "on-secondary": "#ffffff",
+            "tertiary-container": "#008376",
+            "inverse-surface": "#2e3134",
+            "surface-dim": "#d9dade",
+            "surface-container-low": "#f2f3f7",
+            "secondary-fixed": "#d9e2ff",
+            "surface": "#f8f9fd",
+            "error-container": "#ffdad6",
+            "primary-fixed": "#dee1ff",
+            "surface-container-lowest": "#ffffff",
+            "secondary-container": "#ccdaff",
+            "outline-variant": "#c4c5d8",
+            "tertiary": "#00685d",
+            "on-error-container": "#93000a",
+            "on-secondary-fixed": "#0c1b37",
+            "secondary-fixed-dim": "#b9c6ea",
+            "on-primary": "#ffffff",
+            "background": "#f8f9fd",
+            "primary-container": "#4766f9",
+            "on-background": "#191c1f"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "space-sm": "0.5rem",
+            "space-xl": "2rem",
+            "gutter": "1rem",
+            "space-lg": "1.5rem",
+            "space-xs": "0.25rem",
+            "margin": "1.25rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Plus Jakarta Sans"],
+            "body-lg": ["Plus Jakarta Sans"],
+            "headline-lg": ["Plus Jakarta Sans"],
+            "body-md": ["Plus Jakarta Sans"],
+            "label-sm": ["JetBrains Mono"],
+            "label-lg": ["JetBrains Mono"],
+            "headline-md": ["Plus Jakarta Sans"],
+            "label-md": ["JetBrains Mono"],
+            "body-sm": ["Plus Jakarta Sans"]
+          },
+          "fontSize": {
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "headline-lg": ["28px", { "lineHeight": "34px", "fontWeight": "700" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "fontWeight": "500" }],
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "fontWeight": "600" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface antialiased min-h-screen flex flex-col">
+<!-- Top App Bar -->
+<header class="sticky top-0 z-30 w-full bg-surface/95 backdrop-blur-sm">
+<div class="max-w-md mx-auto flex items-center justify-between w-full px-margin py-3">
+<div class="flex items-center gap-3">
+<button aria-label="返回" class="w-10 h-10 -ml-2 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container-low active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[22px]">arrow_back</span>
+</button>
+<div class="flex flex-col">
+<h1 class="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface">设备桥与 Root</h1>
+<p class="font-body-sm text-body-sm text-on-surface-variant">虚拟副屏与受控设备自动化</p>
+</div>
+</div>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-md mx-auto px-margin pt-2 pb-10 flex flex-col gap-space-md">
+<!-- 1. Master Control Card -->
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] p-4 flex flex-col gap-3.5">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3">
+<div class="w-9 h-9 rounded-[11px] bg-primary-fixed text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">shield</span>
+</div>
+<div class="flex flex-col gap-0.5">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">启用设备桥接</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">允许智能体在明确授权后读取屏幕或执行自动化操作</p>
+</div>
+</div>
+<!-- Toggle Switch -->
+<button aria-checked="true" class="toggle-btn relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-200 ease-in-out focus:outline-none mt-0.5" id="master-toggle" role="switch" type="button">
+<span class="toggle-knob pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary transition duration-200 ease-in-out translate-x-5"></span>
+</button>
+</div>
+<!-- Status Pills -->
+<div class="flex flex-wrap items-center gap-2 pt-1">
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary-fixed/50 text-on-tertiary-fixed-variant">
+<span class="w-[7px] h-[7px] rounded-full bg-tertiary"></span>
+<span class="font-label-md text-label-md">Root: 已就绪</span>
+</div>
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface-variant">
+<span class="w-[7px] h-[7px] rounded-full bg-outline"></span>
+<span class="font-label-md text-label-md">无线 ADB: 待连接</span>
+</div>
+</div>
+</section>
+<!-- 2. Featured "后台虚拟副屏" Card -->
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] p-4 flex flex-col gap-3.5">
+<div class="flex items-center justify-between">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">后台虚拟副屏</h2>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm" id="display-status-badge">
+<span class="w-[7px] h-[7px] rounded-full bg-outline"></span>
+          未启动
+        </span>
+</div>
+<!-- Miniature Screen Preview Banner -->
+<div class="w-full rounded-[14px] bg-inverse-surface text-inverse-on-surface px-4 py-5 flex flex-col items-center justify-center gap-2 relative overflow-hidden">
+<div class="flex items-center gap-2 opacity-80">
+<span class="material-symbols-outlined text-[18px]">smartphone</span>
+<span class="font-label-sm text-label-sm">VIRTUAL DISPLAY</span>
+</div>
+<div class="font-label-lg text-label-lg tracking-tight text-on-primary" id="preview-resolution">720 × 1280 · 280 dpi</div>
+</div>
+<!-- 5 Selectable Resolution Preset Pills -->
+<div aria-label="分辨率预设" class="bg-surface-container-low p-1 rounded-full flex items-center justify-between gap-1" role="tablist">
+<button class="res-pill flex-1 py-1.5 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-all duration-150" data-res="360 × 640 · 160 dpi" type="button">360p</button>
+<button class="res-pill flex-1 py-1.5 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-all duration-150" data-res="540 × 960 · 213 dpi" type="button">540p</button>
+<button class="res-pill flex-1 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-lowest text-primary font-semibold transition-all duration-150" data-res="720 × 1280 · 280 dpi" type="button">720p</button>
+<button class="res-pill flex-1 py-1.5 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-all duration-150" data-res="1080 × 1920 · 420 dpi" type="button">1080p</button>
+<button class="res-pill flex-1 py-1.5 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-all duration-150" data-res="1280 × 720 · 280 dpi" type="button">横屏</button>
+</div>
+<!-- Action Buttons Row -->
+<div class="grid grid-cols-2 gap-3 pt-0.5">
+<button class="h-12 rounded-[14px] bg-primary text-on-primary font-body-md text-body-md font-semibold flex items-center justify-center gap-2 hover:bg-primary-container active:scale-95 transition-all duration-150" id="start-display-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">play_arrow</span>
+<span>启动虚拟副屏</span>
+</button>
+<button class="h-12 rounded-[14px] bg-surface-container-low text-on-surface font-body-md text-body-md font-medium flex items-center justify-center gap-2 hover:bg-surface-container active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant">science</span>
+<span>设备实验室</span>
+</button>
+</div>
+</section>
+<!-- 3. Grouped Settings Card: 可控设备能力 -->
+<section class="flex flex-col gap-2">
+<h2 class="font-body-sm text-body-sm font-semibold text-on-surface-variant px-1">可控设备能力</h2>
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] divide-y divide-outline-variant/40 overflow-hidden">
+<!-- Row 1 -->
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-[11px] bg-primary-fixed/60 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">screenshot</span>
+</div>
+<span class="font-body-md text-body-md font-medium text-on-surface">屏幕截图与界面树</span>
+</div>
+<button aria-checked="true" class="toggle-btn relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-200 ease-in-out focus:outline-none" role="switch" type="button">
+<span class="toggle-knob pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary transition duration-200 ease-in-out translate-x-5"></span>
+</button>
+</div>
+<!-- Row 2 -->
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-[11px] bg-secondary-fixed/70 text-on-secondary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">touch_app</span>
+</div>
+<span class="font-body-md text-body-md font-medium text-on-surface">点击与滑动注入</span>
+</div>
+<button aria-checked="true" class="toggle-btn relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-200 ease-in-out focus:outline-none" role="switch" type="button">
+<span class="toggle-knob pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary transition duration-200 ease-in-out translate-x-5"></span>
+</button>
+</div>
+<!-- Row 3 -->
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-[11px] bg-tertiary-fixed/60 text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">keyboard</span>
+</div>
+<span class="font-body-md text-body-md font-medium text-on-surface">文本输入与剪贴板</span>
+</div>
+<button aria-checked="true" class="toggle-btn relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-200 ease-in-out focus:outline-none" role="switch" type="button">
+<span class="toggle-knob pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary transition duration-200 ease-in-out translate-x-5"></span>
+</button>
+</div>
+<!-- Row 4 -->
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-[11px] bg-surface-container text-on-surface-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">apps</span>
+</div>
+<span class="font-body-md text-body-md font-medium text-on-surface">应用启动与切换</span>
+</div>
+<button aria-checked="false" class="toggle-btn relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-surface-container-highest transition-colors duration-200 ease-in-out focus:outline-none" role="switch" type="button">
+<span class="toggle-knob pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary transition duration-200 ease-in-out translate-x-0"></span>
+</button>
+</div>
+</div>
+</section>
+<!-- 4. Bottom Compact Card: 最近审计记录 -->
+<section class="flex flex-col gap-2">
+<div class="flex items-center justify-between px-1">
+<h2 class="font-body-sm text-body-sm font-semibold text-on-surface-variant">最近审计记录</h2>
+<span class="font-label-sm text-label-sm text-primary">查看全部</span>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] p-3.5 flex flex-col gap-2.5">
+<div class="flex items-center justify-between text-on-surface">
+<div class="flex items-center gap-2.5">
+<span class="font-label-md text-label-md text-on-surface-variant">14:22:08</span>
+<span class="font-label-md text-label-md text-on-surface">screenshot_capture</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary">OK</span>
+</div>
+<div class="flex items-center justify-between text-on-surface">
+<div class="flex items-center gap-2.5">
+<span class="font-label-md text-label-md text-on-surface-variant">14:21:45</span>
+<span class="font-label-md text-label-md text-on-surface">input_tap (540, 1120)</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary">OK</span>
+</div>
+<div class="flex items-center justify-between text-on-surface">
+<div class="flex items-center gap-2.5">
+<span class="font-label-md text-label-md text-on-surface-variant">14:20:12</span>
+<span class="font-label-md text-label-md text-on-surface">app_launch com.android.settings</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary">OK</span>
+</div>
+<div class="flex items-center justify-between text-on-surface">
+<div class="flex items-center gap-2.5">
+<span class="font-label-md text-label-md text-on-surface-variant">14:18:33</span>
+<span class="font-label-md text-label-md text-on-surface">ui_tree_dump</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary">OK</span>
+</div>
+</div>
+</section>
+</main>
+<script>
+    // Toggle switches interactivity
+    document.querySelectorAll('.toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const isChecked = btn.getAttribute('aria-checked') === 'true';
+        const nextState = !isChecked;
+        btn.setAttribute('aria-checked', String(nextState));
+        const knob = btn.querySelector('.toggle-knob');
+
+        if (nextState) {
+          btn.classList.remove('bg-surface-container-highest');
+          btn.classList.add('bg-primary');
+          knob.classList.remove('translate-x-0');
+          knob.classList.add('translate-x-5');
+        } else {
+          btn.classList.remove('bg-primary');
+          btn.classList.add('bg-surface-container-highest');
+          knob.classList.remove('translate-x-5');
+          knob.classList.add('translate-x-0');
+        }
+      });
+    });
+
+    // Resolution preset pills interactivity
+    const resPills = document.querySelectorAll('.res-pill');
+    const previewRes = document.getElementById('preview-resolution');
+
+    resPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        resPills.forEach(p => {
+          p.classList.remove('bg-surface-container-lowest', 'text-primary', 'font-semibold');
+          p.classList.add('text-on-surface-variant');
+        });
+        pill.classList.remove('text-on-surface-variant');
+        pill.classList.add('bg-surface-container-lowest', 'text-primary', 'font-semibold');
+        previewRes.textContent = pill.getAttribute('data-res');
+      });
+    });
+
+    // Virtual Display Start/Stop button interactivity
+    const startBtn = document.getElementById('start-display-btn');
+    const statusBadge = document.getElementById('display-status-badge');
+    let displayRunning = false;
+
+    startBtn.addEventListener('click', () => {
+      displayRunning = !displayRunning;
+      if (displayRunning) {
+        startBtn.innerHTML = '<span class="material-symbols-outlined text-[20px]">stop</span><span>停止虚拟副屏</span>';
+        startBtn.classList.remove('bg-primary', 'hover:bg-primary-container');
+        startBtn.classList.add('bg-error', 'hover:bg-error/90');
+        statusBadge.innerHTML = '<span class="w-[7px] h-[7px] rounded-full bg-tertiary"></span>运行中';
+        statusBadge.classList.remove('bg-surface-container-low', 'text-on-surface-variant');
+        statusBadge.classList.add('bg-tertiary-fixed/50', 'text-on-tertiary-fixed-variant');
+      } else {
+        startBtn.innerHTML = '<span class="material-symbols-outlined text-[20px]">play_arrow</span><span>启动虚拟副屏</span>';
+        startBtn.classList.remove('bg-error', 'hover:bg-error/90');
+        startBtn.classList.add('bg-primary', 'hover:bg-primary-container');
+        statusBadge.innerHTML = '<span class="w-[7px] h-[7px] rounded-full bg-outline"></span>未启动';
+        statusBadge.classList.remove('bg-tertiary-fixed/50', 'text-on-tertiary-fixed-variant');
+        statusBadge.classList.add('bg-surface-container-low', 'text-on-surface-variant');
+      }
+    });
+  </script>
+</body></html>

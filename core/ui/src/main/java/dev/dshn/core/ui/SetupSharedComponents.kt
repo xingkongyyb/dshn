@@ -42,14 +42,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.PermissionTier
 
@@ -68,44 +71,64 @@ fun buildEnvironmentChecks(
     dshVersion: String,
     dshAtTarget: Boolean,
     targetDshVersion: String,
-    assetBundleHash: String
+    assetBundleHash: String,
+    bundledPnpmReady: Boolean? = null,
+    bundledPnpmVersion: String = "10.34.9"
 ): List<EnvCheckUi> {
     val nodeOk = nodeVersion.isNotBlank() && nodeCompatible
     val dshInstalled = dshVersion.isNotBlank()
-    return listOf(
-        EnvCheckUi(
-            tr("Ubuntu 运行环境", "Ubuntu environment"),
-            if (rootfsReady) tr("已就绪", "Ready") else tr("未找到", "Not found"),
-            rootfsReady
-        ),
-        EnvCheckUi(
-            "Node.js",
-            when {
-                nodeVersion.isBlank() -> tr("未检测到", "Not detected")
-                nodeOk -> nodeVersion
-                else -> tr("$nodeVersion（需要 ≥ 24.9）", "$nodeVersion (needs ≥ 24.9)")
-            },
-            nodeOk
-        ),
-        EnvCheckUi(
-            "DeepSeek Harness",
-            when {
-                !dshInstalled -> tr("未安装", "Not installed")
-                dshAtTarget -> dshVersion
-                else -> tr(
-                    "$dshVersion（建议更新到 $targetDshVersion）",
-                    "$dshVersion (update to $targetDshVersion recommended)"
-                )
-            },
-            dshInstalled,
-            warn = dshInstalled && !dshAtTarget
-        ),
-        EnvCheckUi(
-            tr("桥接组件", "Bridge components"),
-            if (assetBundleHash.isNotBlank()) tr("已同步", "Synced") else tr("等待运行环境", "Waiting for runtime"),
-            assetBundleHash.isNotBlank()
+    return buildList {
+        add(
+            EnvCheckUi(
+                tr("Ubuntu 24.04 根文件系统", "Ubuntu 24.04 rootfs"),
+                if (rootfsReady) tr("已就绪", "Ready") else tr("未找到", "Not found"),
+                rootfsReady
+            )
         )
-    )
+        add(
+            EnvCheckUi(
+                "Node.js",
+                when {
+                    nodeVersion.isBlank() -> tr("未检测到", "Not detected")
+                    nodeOk -> nodeVersion
+                    else -> tr("$nodeVersion（需要 ≥ 24.9）", "$nodeVersion (needs ≥ 24.9)")
+                },
+                nodeOk
+            )
+        )
+        add(
+            EnvCheckUi(
+                "DeepSeek Harness",
+                when {
+                    !dshInstalled -> tr("未安装", "Not installed")
+                    dshAtTarget -> dshVersion
+                    else -> tr(
+                        "$dshVersion（建议更新到 $targetDshVersion）",
+                        "$dshVersion (update to $targetDshVersion recommended)"
+                    )
+                },
+                dshInstalled,
+                warn = dshInstalled && !dshAtTarget
+            )
+        )
+        if (bundledPnpmReady != null) {
+            add(
+                EnvCheckUi(
+                    tr("内置 pnpm", "Bundled pnpm"),
+                    if (bundledPnpmReady) bundledPnpmVersion else tr("将在插件安装时离线释放", "Auto-stages offline on plugin install"),
+                    ok = bundledPnpmReady,
+                    warn = !bundledPnpmReady && rootfsReady
+                )
+            )
+        }
+        add(
+            EnvCheckUi(
+                tr("桥接组件与校验", "Bridge & SHA-256"),
+                if (assetBundleHash.isNotBlank()) tr("已同步", "Synced") else tr("等待运行环境", "Waiting for runtime"),
+                assetBundleHash.isNotBlank()
+            )
+        )
+    }
 }
 
 @Composable
@@ -127,50 +150,75 @@ fun BundledEnvProgressCard(
         tr("正在解压内置运行环境…", "Unpacking bundled runtime…")
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = semantic.heroBg,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    tr("正在初始化内置环境", "Initializing bundled runtime"),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                    StatusPill(
+                        text = tr("正在初始化内置环境", "Initializing runtime"),
+                        tone = PillTone.INFO,
+                        showDot = true
+                    )
+                    Text(
+                        buildString {
+                            if (stageCount > 0) append("$stageIndex/$stageCount · ")
+                            append(stageText)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     "$pct%",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 12.dp)
                 )
             }
             if (totalBytes > 0L) {
                 LinearProgressIndicator(
                     progress = { fraction },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp),
+                    trackColor = semantic.subtleBg,
+                    strokeCap = StrokeCap.Round
                 )
             } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    buildString {
-                        if (stageCount > 0) append("$stageIndex/$stageCount · ")
-                        append(stageText)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp),
+                    trackColor = semantic.subtleBg,
+                    strokeCap = StrokeCap.Round
                 )
-                if (totalBytes > 1024L * 1024L) {
+            }
+            if (totalBytes > 1024L * 1024L) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tr("离线解压中，不消耗移动流量", "Offline extraction · zero data usage"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         String.format("%.0f / %.0f MB", doneMb, totalMb),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp)
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -181,30 +229,39 @@ fun BundledEnvProgressCard(
 @Composable
 fun CheckRow(c: EnvCheckUi, checking: Boolean, multilineDetail: Boolean = false) {
     val semantic = LocalDshnColors.current
-    val stackDetail = multilineDetail || c.detail.length > 28 || c.detail.contains('\n')
+    val stackDetail = multilineDetail || c.detail.length > 26 || c.detail.contains('\n')
+    val badgeBg = when {
+        checking -> MaterialTheme.colorScheme.primaryContainer
+        c.ok && c.warn -> semantic.warningContainer
+        c.ok -> semantic.successContainer
+        else -> MaterialTheme.colorScheme.errorContainer
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = if (stackDetail) Alignment.Top else Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .padding(top = if (stackDetail) 2.dp else 0.dp)
-                .size(22.dp),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = badgeBg,
+            modifier = Modifier
+                .padding(top = if (stackDetail) 1.dp else 0.dp)
+                .size(32.dp)
         ) {
-            when {
-                checking -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                c.ok && c.warn -> Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = semantic.warning)
-                c.ok -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success)
-                else -> Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            Box(contentAlignment = Alignment.Center) {
+                when {
+                    checking -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    c.ok && c.warn -> Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = semantic.warning, modifier = Modifier.size(18.dp))
+                    c.ok -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                }
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         if (stackDetail) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(c.title, style = MaterialTheme.typography.bodyLarge)
+                Text(c.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 if (c.detail.isNotBlank()) {
                     SelectionContainer {
                         Text(
@@ -216,14 +273,27 @@ fun CheckRow(c: EnvCheckUi, checking: Boolean, multilineDetail: Boolean = false)
                 }
             }
         } else {
-            Text(c.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
-                c.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.padding(start = 8.dp)
+                c.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
             )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = semantic.subtleBg,
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    c.detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }
@@ -332,30 +402,27 @@ fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> 
             val accent = if (danger) semantic.warning else MaterialTheme.colorScheme.primary
             Surface(
                 onClick = { onSelect(tier) },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("permission_tier_${tier.name.lowercase()}")
             ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-                    RadioButton(selected = isSel, onClick = null, modifier = Modifier.padding(top = 2.dp))
-                    Spacer(Modifier.width(10.dp))
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                    DshnIconWell(
+                        icon = when (tier) {
+                            PermissionTier.READ_ONLY -> Icons.Rounded.Visibility
+                            PermissionTier.WORKSPACE_WRITE -> Icons.Rounded.Folder
+                            PermissionTier.DANGER_FULL_ACCESS -> Icons.Rounded.Terminal
+                        },
+                        tint = accent,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                when (tier) {
-                                    PermissionTier.READ_ONLY -> Icons.Rounded.Visibility
-                                    PermissionTier.WORKSPACE_WRITE -> Icons.Rounded.Folder
-                                    PermissionTier.DANGER_FULL_ACCESS -> Icons.Rounded.Terminal
-                                },
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(tierLabel(tier), style = MaterialTheme.typography.titleMedium)
+                            Text(tierLabel(tier), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             if (tier == PermissionTier.WORKSPACE_WRITE) {
                                 Spacer(Modifier.width(8.dp))
                                 StatusPill(tr("默认", "Default"), PillTone.INFO)
@@ -368,6 +435,8 @@ fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> 
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    RadioButton(selected = isSel, onClick = null)
                 }
             }
         }
@@ -413,30 +482,27 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
             val accent = if (isAuto) semantic.warning else MaterialTheme.colorScheme.primary
             Surface(
                 onClick = { onSelect(policy) },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("acp_approval_policy_${policy.name.lowercase()}")
             ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-                    RadioButton(selected = isSel, onClick = null, modifier = Modifier.padding(top = 2.dp))
-                    Spacer(Modifier.width(10.dp))
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                    DshnIconWell(
+                        icon = when (policy) {
+                            AcpApprovalPolicy.REMEMBER_IN_SESSION -> Icons.Rounded.GppGood
+                            AcpApprovalPolicy.AUTO_APPROVE_ALL -> Icons.Rounded.FlashOn
+                            AcpApprovalPolicy.ASK_EVERY_TIME -> Icons.Rounded.Shield
+                        },
+                        tint = accent,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                when (policy) {
-                                    AcpApprovalPolicy.REMEMBER_IN_SESSION -> Icons.Rounded.GppGood
-                                    AcpApprovalPolicy.AUTO_APPROVE_ALL -> Icons.Rounded.FlashOn
-                                    AcpApprovalPolicy.ASK_EVERY_TIME -> Icons.Rounded.Shield
-                                },
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(acpApprovalPolicyLabel(policy), style = MaterialTheme.typography.titleMedium)
+                            Text(acpApprovalPolicyLabel(policy), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             if (policy == AcpApprovalPolicy.REMEMBER_IN_SESSION) {
                                 Spacer(Modifier.width(8.dp))
                                 StatusPill(tr("推荐", "Recommended"), PillTone.INFO)
@@ -449,6 +515,8 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    RadioButton(selected = isSel, onClick = null)
                 }
             }
         }

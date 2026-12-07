@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>插件管理 - DSHN</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-error-container": "#93000a",
+            "tertiary-fixed": "#8ef4e4",
+            "primary": "#284adf",
+            "on-error": "#ffffff",
+            "inverse-surface": "#2e3134",
+            "secondary": "#515e7e",
+            "outline": "#747687",
+            "tertiary": "#00685d",
+            "inverse-on-surface": "#eff1f5",
+            "surface-container": "#edeef2",
+            "primary-fixed-dim": "#bac3ff",
+            "on-primary-container": "#fffbff",
+            "on-surface-variant": "#444655",
+            "surface-container-highest": "#e1e2e6",
+            "surface-container-lowest": "#ffffff",
+            "primary-fixed": "#dee1ff",
+            "error": "#ba1a1a",
+            "tertiary-fixed-dim": "#71d8c8",
+            "inverse-primary": "#bac3ff",
+            "on-primary-fixed": "#001159",
+            "on-secondary-container": "#525f7e",
+            "background": "#f8f9fd",
+            "surface-bright": "#f8f9fd",
+            "on-secondary-fixed-variant": "#394665",
+            "secondary-fixed-dim": "#b9c6ea",
+            "surface-container-low": "#f2f3f7",
+            "on-primary-fixed-variant": "#0031c6",
+            "outline-variant": "#c4c5d8",
+            "on-secondary": "#ffffff",
+            "surface-tint": "#2b4de1",
+            "secondary-container": "#ccdaff",
+            "surface": "#f8f9fd",
+            "on-tertiary-container": "#f4fffb",
+            "primary-container": "#4766f9",
+            "surface-container-high": "#e7e8ec",
+            "on-background": "#191c1f",
+            "surface-variant": "#e1e2e6",
+            "on-surface": "#191c1f",
+            "on-tertiary-fixed-variant": "#005048",
+            "on-tertiary-fixed": "#00201c",
+            "on-secondary-fixed": "#0c1b37",
+            "on-tertiary": "#ffffff",
+            "on-primary": "#ffffff",
+            "secondary-fixed": "#d9e2ff",
+            "tertiary-container": "#008376",
+            "error-container": "#ffdad6",
+            "surface-dim": "#d9dade"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-sm": "0.5rem",
+            "space-xs": "0.25rem",
+            "margin": "1.25rem",
+            "space-lg": "1.5rem",
+            "space-md": "1rem",
+            "gutter": "1rem",
+            "space-xl": "2rem"
+          },
+          "fontFamily": {
+            "label-md": ["JetBrains Mono"],
+            "label-lg": ["JetBrains Mono"],
+            "body-lg": ["Plus Jakarta Sans"],
+            "headline-md": ["Plus Jakarta Sans"],
+            "headline-sm": ["Plus Jakarta Sans"],
+            "label-sm": ["JetBrains Mono"],
+            "body-md": ["Plus Jakarta Sans"],
+            "headline-lg": ["Plus Jakarta Sans"],
+            "body-sm": ["Plus Jakarta Sans"]
+          },
+          "fontSize": {
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }],
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "fontWeight": "600" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "fontWeight": "500" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg": ["28px", { "lineHeight": "34px", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+    body {
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface font-body-md text-body-md min-h-screen antialiased">
+<div class="max-w-md mx-auto min-h-screen flex flex-col bg-surface">
+<!-- 1. Flat Top App Bar -->
+<header class="bg-surface sticky top-0 z-20 flex items-center justify-between w-full px-margin h-14">
+<div class="flex items-center gap-3">
+<button aria-label="返回" class="w-10 h-10 -ml-2 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container-low active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-on-surface" data-icon="arrow_back">arrow_back</span>
+</button>
+<div class="flex flex-col">
+<h1 class="text-headline-sm font-headline-sm font-bold text-on-surface tracking-tight leading-tight">插件管理</h1>
+<span class="text-label-sm font-label-sm text-on-surface-variant" id="enabled-counter">已启用 2 / 共 6 个</span>
+</div>
+</div>
+<button aria-label="刷新插件列表" class="w-10 h-10 -mr-2 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low active:scale-95 transition-all duration-150" id="refresh-btn" type="button">
+<span class="material-symbols-outlined transition-transform duration-500" data-icon="refresh" id="refresh-icon">refresh</span>
+</button>
+</header>
+<!-- Main Content -->
+<main class="flex-1 px-margin pb-8 pt-2 space-y-4">
+<!-- 2. Compact Status Banner Card -->
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-2.5">
+<div class="flex items-center justify-between gap-2">
+<div class="inline-flex items-center gap-2 bg-tertiary-fixed/50 text-on-tertiary-fixed-variant px-2.5 py-1 rounded-full">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span class="text-label-sm font-label-sm font-medium">内置 pnpm 10.34.9 已就绪</span>
+</div>
+<button class="text-label-sm font-label-sm text-on-surface-variant bg-surface-container-low hover:bg-surface-container px-2.5 py-1 rounded-lg active:scale-95 transition-all" type="button">
+            环境详情
+          </button>
+</div>
+<p class="text-body-sm font-body-sm text-on-surface-variant leading-relaxed">
+          支持 npm 包与本地 .tgz / .tar.gz / .zip 离线包一键导入
+        </p>
+</section>
+<!-- 3. '安装与导入插件' Card -->
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3.5">
+<h2 class="text-headline-sm font-headline-sm font-semibold text-on-surface">安装与导入插件</h2>
+<div class="relative">
+<input class="w-full bg-surface-container-low border border-outline-variant/60 rounded-lg px-3.5 py-2.5 text-body-md font-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" id="plugin-input" placeholder="@scope/plugin 或插件包名" type="text"/>
+</div>
+<div class="grid grid-cols-2 gap-3">
+<button class="h-12 bg-primary text-on-primary rounded-lg flex items-center justify-center gap-2 text-label-lg font-label-lg hover:bg-primary-container active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="download">download</span>
+<span>安装插件</span>
+</button>
+<button class="h-12 bg-secondary-container text-on-secondary-container rounded-lg flex items-center justify-center gap-2 text-label-lg font-label-lg hover:bg-secondary-fixed active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="folder_zip">folder_zip</span>
+<span>导入本地包</span>
+</button>
+</div>
+<div class="border-t border-outline-variant/50 pt-3 flex items-center justify-between">
+<span class="text-label-sm font-label-sm text-on-surface-variant" id="staging-info">本地暂存区: 2 个包 · 1.4 MB</span>
+<button class="text-label-md font-label-md text-primary hover:bg-primary-fixed/40 px-2.5 py-1 rounded-lg active:scale-95 transition-all" id="clean-staging-btn" type="button">
+            清理
+          </button>
+</div>
+</section>
+<!-- 4. Segmented Filter Bar -->
+<div aria-label="插件筛选" class="bg-surface-container-low p-1 rounded-full grid grid-cols-4 gap-1" role="tablist">
+<button class="filter-tab bg-surface-container-lowest text-on-surface rounded-full py-1.5 text-label-md font-label-md font-medium transition-all" data-filter="all" type="button">
+          全部
+        </button>
+<button class="filter-tab text-on-surface-variant hover:text-on-surface rounded-full py-1.5 text-label-md font-label-md transition-all" data-filter="installed" type="button">
+          已安装
+        </button>
+<button class="filter-tab text-on-surface-variant hover:text-on-surface rounded-full py-1.5 text-label-md font-label-md transition-all" data-filter="builtin" type="button">
+          内置可选
+        </button>
+<button class="filter-tab text-on-surface-variant hover:text-on-surface rounded-full py-1.5 text-label-md font-label-md transition-all" data-filter="core" type="button">
+          核心
+        </button>
+</div>
+<!-- 5. Modular Plugin Cards -->
+<section class="space-y-3" id="plugin-list">
+<!-- Plugin 1: Enabled, Installed, Core -->
+<article class="plugin-card bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3" data-category="installed core">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" data-icon="travel_explore">travel_explore</span>
+</div>
+<div class="min-w-0 space-y-0.5">
+<div class="flex items-center gap-2 flex-wrap">
+<h3 class="text-body-lg font-body-lg font-semibold text-on-surface truncate">实时联网搜索</h3>
+<span class="text-label-sm font-label-sm bg-surface-container-low text-on-surface-variant px-2 py-0.5 rounded-full">v1.2.0</span>
+</div>
+<p class="text-label-sm font-label-sm text-on-surface-variant truncate">@dshn/plugin-web-search</p>
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+<input checked="" class="sr-only peer plugin-toggle" type="checkbox"/>
+<div class="w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+<p class="text-body-md font-body-md text-on-surface-variant">
+            为 Agent 提供低延迟网页检索、正文提取与引用溯源能力。
+          </p>
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-label-sm font-label-sm bg-secondary-container/60 text-on-secondary-fixed-variant px-2 py-0.5 rounded-full">MCP</span>
+<span class="text-label-sm font-label-sm bg-primary-fixed/60 text-on-primary-fixed-variant px-2 py-0.5 rounded-full">核心</span>
+</div>
+<div class="border-t border-outline-variant/40 pt-2.5 flex items-center justify-end gap-2">
+<button class="text-label-sm font-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-2.5 py-1 rounded-lg transition-colors" type="button">
+              更新
+            </button>
+<button class="text-label-sm font-label-sm text-error hover:bg-error-container/50 px-2.5 py-1 rounded-lg transition-colors" type="button">
+              卸载
+            </button>
+</div>
+</article>
+<!-- Plugin 2: Enabled, Installed, Builtin -->
+<article class="plugin-card bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3" data-category="installed builtin">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" data-icon="terminal">terminal</span>
+</div>
+<div class="min-w-0 space-y-0.5">
+<div class="flex items-center gap-2 flex-wrap">
+<h3 class="text-body-lg font-body-lg font-semibold text-on-surface truncate">本地终端沙箱</h3>
+<span class="text-label-sm font-label-sm bg-surface-container-low text-on-surface-variant px-2 py-0.5 rounded-full">v2.0.4</span>
+</div>
+<p class="text-label-sm font-label-sm text-on-surface-variant truncate">@dshn/plugin-shell-exec</p>
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+<input checked="" class="sr-only peer plugin-toggle" type="checkbox"/>
+<div class="w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+<p class="text-body-md font-body-md text-on-surface-variant">
+            在隔离的 Android 工作区目录中安全执行 Shell 脚本与构建命令。
+          </p>
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-label-sm font-label-sm bg-secondary-container/60 text-on-secondary-fixed-variant px-2 py-0.5 rounded-full">Skills</span>
+<span class="text-label-sm font-label-sm bg-tertiary-fixed/60 text-on-tertiary-fixed-variant px-2 py-0.5 rounded-full">内置</span>
+</div>
+<div class="border-t border-outline-variant/40 pt-2.5 flex items-center justify-end gap-2">
+<button class="text-label-sm font-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-2.5 py-1 rounded-lg transition-colors" type="button">
+              更新
+            </button>
+<button class="text-label-sm font-label-sm text-error hover:bg-error-container/50 px-2.5 py-1 rounded-lg transition-colors" type="button">
+              卸载
+            </button>
+</div>
+</article>
+<!-- Plugin 3: Disabled, Installed, Core -->
+<article class="plugin-card bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3" data-category="installed core">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-secondary-container text-on-secondary-fixed-variant flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" data-icon="code_blocks">code_blocks</span>
+</div>
+<div class="min-w-0 space-y-0.5">
+<div class="flex items-center gap-2 flex-wrap">
+<h3 class="text-body-lg font-body-lg font-semibold text-on-surface truncate">Git 仓库协作</h3>
+<span class="text-label-sm font-label-sm bg-surface-container-low text-on-surface-variant px-2 py-0.5 rounded-full">v1.4.1</span>
+</div>
+<p class="text-label-sm font-label-sm text-on-surface-variant truncate">@dshn/plugin-git-ops</p>
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+<input class="sr-only peer plugin-toggle" type="checkbox"/>
+<div class="w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+<p class="text-body-md font-body-md text-on-surface-variant">
+            支持分支切换、Diff 审阅、提交记录查询与自动生成 Commit 信息。
+          </p>
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-label-sm font-label-sm bg-secondary-container/60 text-on-secondary-fixed-variant px-2 py-0.5 rounded-full">MCP</span>
+<span class="text-label-sm font-label-sm bg-primary-fixed/60 text-on-primary-fixed-variant px-2 py-0.5 rounded-full">核心</span>
+</div>
+<div class="border-t border-outline-variant/40 pt-2.5 flex items-center justify-end gap-2">
+<button class="text-label-sm font-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-2.5 py-1 rounded-lg transition-colors" type="button">
+              更新
+            </button>
+<button class="text-label-sm font-label-sm text-error hover:bg-error-container/50 px-2.5 py-1 rounded-lg transition-colors" type="button">
+              卸载
+            </button>
+</div>
+</article>
+<!-- Plugin 4: Disabled, Builtin -->
+<article class="plugin-card bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3" data-category="builtin">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-surface-container text-on-surface-variant flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" data-icon="description">description</span>
+</div>
+<div class="min-w-0 space-y-0.5">
+<div class="flex items-center gap-2 flex-wrap">
+<h3 class="text-body-lg font-body-lg font-semibold text-on-surface truncate">文档解析器</h3>
+<span class="text-label-sm font-label-sm bg-surface-container-low text-on-surface-variant px-2 py-0.5 rounded-full">v0.9.2</span>
+</div>
+<p class="text-label-sm font-label-sm text-on-surface-variant truncate">@dshn/plugin-doc-reader</p>
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+<input class="sr-only peer plugin-toggle" type="checkbox"/>
+<div class="w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+<p class="text-body-md font-body-md text-on-surface-variant">
+            本地读取并结构化提取 PDF、Markdown 与表格文档内容。
+          </p>
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-label-sm font-label-sm bg-secondary-container/60 text-on-secondary-fixed-variant px-2 py-0.5 rounded-full">Skills</span>
+<span class="text-label-sm font-label-sm bg-tertiary-fixed/60 text-on-tertiary-fixed-variant px-2 py-0.5 rounded-full">内置</span>
+</div>
+</article>
+<!-- Plugin 5: Disabled, Installed -->
+<article class="plugin-card bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-4 space-y-3" data-category="installed">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-start gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-primary-fixed/70 text-on-primary-fixed-variant flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]" data-icon="database">database</span>
+</div>
+<div class="min-w-0 space-y-0.5">
+<div class="flex items-center gap-2 flex-wrap">
+<h3 class="text-body-lg font-body-lg font-semibold text-on-surface truncate">SQLite 轻量助手</h3>
+<span class="text-label-sm font-label-sm bg-surface-container-low text-on-surface-variant px-2 py-0.5 rounded-full">v1.1.0</span>
+</div>
+<p class="text-label-sm font-label-sm text-on-surface-variant truncate">@dshn/plugin-sqlite-inspect</p>
+</div>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+<input class="sr-only peer plugin-toggle" type="checkbox"/>
+<div class="w-11 h-6 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+<p class="text-body-md font-body-md text-on-surface-variant">
+            快速检查应用本地数据库表结构、执行只读查询与导出诊断报告。
+          </p>
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-label-sm font-label-sm bg-secondary-container/60 text-on-secondary-fixed-variant px-2 py-0.5 rounded-full">MCP</span>
+</div>
+<div class="border-t border-outline-variant/40 pt-2.5 flex items-center justify-end gap-2">
+<button class="text-label-sm font-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-2.5 py-1 rounded-lg transition-colors" type="button">
+              更新
+            </button>
+<button class="text-label-sm font-label-sm text-error hover:bg-error-container/50 px-2.5 py-1 rounded-lg transition-colors" type="button">
+              卸载
+            </button>
+</div>
+</article>
+</section>
+</main>
+</div>
+<script>
+    const toggles = document.querySelectorAll('.plugin-toggle');
+    const counterEl = document.getElementById('enabled-counter');
+    const totalCount = 6;
+
+    function updateCounter() {
+      const enabledCount = Array.from(toggles).filter(t => t.checked).length;
+      counterEl.textContent = `已启用 ${enabledCount} / 共 ${totalCount} 个`;
+    }
+
+    toggles.forEach(toggle => {
+      toggle.addEventListener('change', updateCounter);
+    });
+
+    const filterTabs = document.querySelectorAll('.filter-tab');
+    const pluginCards = document.querySelectorAll('.plugin-card');
+
+    filterTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        filterTabs.forEach(t => {
+          t.classList.remove('bg-surface-container-lowest', 'text-on-surface', 'font-medium');
+          t.classList.add('text-on-surface-variant');
+        });
+        tab.classList.add('bg-surface-container-lowest', 'text-on-surface', 'font-medium');
+        tab.classList.remove('text-on-surface-variant');
+
+        const filter = tab.getAttribute('data-filter');
+        pluginCards.forEach(card => {
+          const categories = card.getAttribute('data-category') || '';
+          if (filter === 'all' || categories.includes(filter)) {
+            card.classList.remove('hidden');
+          } else {
+            card.classList.add('hidden');
+          }
+        });
+      });
+    });
+
+    const refreshBtn = document.getElementById('refresh-btn');
+    const refreshIcon = document.getElementById('refresh-icon');
+    refreshBtn.addEventListener('click', () => {
+      refreshIcon.classList.add('rotate-180');
+      setTimeout(() => {
+        refreshIcon.classList.remove('rotate-180');
+      }, 500);
+    });
+
+    const cleanBtn = document.getElementById('clean-staging-btn');
+    const stagingInfo = document.getElementById('staging-info');
+    cleanBtn.addEventListener('click', () => {
+      stagingInfo.textContent = '本地暂存区: 0 个包 · 0 MB';
+    });
+  </script>
+</body></html>

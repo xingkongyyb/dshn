@@ -7,7 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -45,11 +45,14 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +75,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,6 +86,7 @@ import dev.dshn.core.ui.BrandMark
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.CheckRow
 import dev.dshn.core.ui.DEEPSEEK_API_KEYS_URL
+import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
@@ -110,6 +116,7 @@ fun SetupScreen(
     onCompleted: () -> Unit,
     onCancelReopened: () -> Unit
 ) {
+    val semantic = LocalDshnColors.current
     val steps = SetupStep.entries
     val initialStep = remember(reopened) { vm.initialWizardStep(reopened, steps.size) }
     var stepIndex by rememberSaveable(reopened) { mutableIntStateOf(initialStep) }
@@ -155,39 +162,55 @@ fun SetupScreen(
                 .consumeWindowInsets(inner)
                 .imePadding()
         ) {
+            // Minimal Stitch onboarding header: back + step pill + 6-segment bar + skip/close
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(60.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(Modifier.width(112.dp)) {
-                    if ((stepIndex > 0 || reopened) && step != SetupStep.DONE) {
-                        IconButton(
-                            onClick = { if (stepIndex > 0) stepIndex-- else onCancelReopened() },
-                            modifier = Modifier.testTag("setup_back_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("上一步", "Back"))
-                        }
+                if ((stepIndex > 0 || reopened) && step != SetupStep.DONE) {
+                    IconButton(
+                        onClick = { if (stepIndex > 0) stepIndex-- else onCancelReopened() },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("setup_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("上一步", "Back"))
                     }
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    StepDots(current = stepIndex, total = steps.size)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, semantic.cardBorder)
+                ) {
+                    Text(
+                        text = tr("步骤 ${stepIndex + 1} / ${steps.size}", "Step ${stepIndex + 1}/${steps.size}"),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
-                Box(Modifier.width(112.dp), contentAlignment = Alignment.CenterEnd) {
-                    if (step != SetupStep.DONE) {
-                        if (reopened) {
-                            TextButton(
-                                onClick = onCancelReopened,
-                                modifier = Modifier.testTag("setup_close_button")
-                            ) { Text(tr("关闭", "Close")) }
-                        } else {
-                            TextButton(
-                                onClick = { finishSetup() },
-                                modifier = Modifier.testTag("setup_skip_button")
-                            ) { Text(tr("跳过设置", "Skip setup")) }
-                        }
+                StepSegments(
+                    current = stepIndex,
+                    total = steps.size,
+                    modifier = Modifier.weight(1f)
+                )
+                if (step != SetupStep.DONE) {
+                    if (reopened) {
+                        TextButton(
+                            onClick = onCancelReopened,
+                            modifier = Modifier.testTag("setup_close_button")
+                        ) { Text(tr("关闭", "Close")) }
+                    } else {
+                        TextButton(
+                            onClick = { finishSetup() },
+                            modifier = Modifier.testTag("setup_skip_button")
+                        ) { Text(tr("跳过", "Skip")) }
                     }
                 }
             }
@@ -206,7 +229,7 @@ fun SetupScreen(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
                 ) {
                     when (steps[idx]) {
                         SetupStep.WELCOME -> WelcomeStep()
@@ -216,62 +239,71 @@ fun SetupScreen(
                         SetupStep.BACKGROUND -> BackgroundStep()
                         SetupStep.DONE -> DoneStep(vm)
                     }
+                    Spacer(Modifier.height(20.dp))
                 }
             }
 
-            // Bottom action area
+            // Sticky bottom action dock (Stitch setup-wizard.html)
             val envManifest by vm.envManifest.collectAsStateWithLifecycle()
             val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                when (step) {
-                    SetupStep.WELCOME -> PrimaryButton(tr("开始设置", "Get started"), tag = "setup_primary_button") { next() }
-                    SetupStep.ENVIRONMENT -> {
-                        when {
-                            envManifest.rootfsReady -> PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
-                            envInstall.inProgress -> PrimaryButton(tr("后台安装中，继续下一步", "Continue while installing"), tag = "setup_primary_button") { next() }
-                            else -> PrimaryButton(tr("先跳过这一步", "Skip for now"), tag = "setup_primary_button") { next() }
-                        }
-                    }
-                    SetupStep.API_KEY -> {
-                        val draft = apiDraft.trim()
-                        if (draft.isNotEmpty()) {
-                            PrimaryButton(
-                                text = if (savingKey) tr("正在保存…", "Saving…") else tr("保存并继续", "Save and continue"),
-                                enabled = !savingKey,
-                                tag = "setup_primary_button"
-                            ) {
-                                savingKey = true
-                                vm.saveApiKey(draft) { ok ->
-                                    savingKey = false
-                                    if (ok) {
-                                        apiDraft = ""
-                                        next()
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        when (step) {
+                            SetupStep.WELCOME -> PrimaryButton(tr("开始设置", "Get started"), tag = "setup_primary_button") { next() }
+                            SetupStep.ENVIRONMENT -> {
+                                when {
+                                    envManifest.rootfsReady -> PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
+                                    envInstall.inProgress -> PrimaryButton(tr("后台安装中，继续下一步", "Continue while installing"), tag = "setup_primary_button") { next() }
+                                    else -> PrimaryButton(tr("先跳过这一步", "Skip for now"), tag = "setup_primary_button") { next() }
+                                }
+                            }
+                            SetupStep.API_KEY -> {
+                                val draft = apiDraft.trim()
+                                if (draft.isNotEmpty()) {
+                                    PrimaryButton(
+                                        text = if (savingKey) tr("正在保存…", "Saving…") else tr("保存并继续", "Save and continue"),
+                                        enabled = !savingKey,
+                                        tag = "setup_primary_button"
+                                    ) {
+                                        savingKey = true
+                                        vm.saveApiKey(draft) { ok ->
+                                            savingKey = false
+                                            if (ok) {
+                                                apiDraft = ""
+                                                next()
+                                            }
+                                        }
+                                    }
+                                } else if (hasAnyCredential) {
+                                    PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
+                                } else {
+                                    PrimaryButton(tr("保存并继续", "Save and continue"), enabled = false, tag = "setup_primary_button") {}
+                                    TextButton(
+                                        onClick = { next() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("setup_api_key_later_button")
+                                    ) {
+                                        Text(tr("稍后再设置", "Set it later"))
                                     }
                                 }
                             }
-                        } else if (hasAnyCredential) {
-                            PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
-                        } else {
-                            PrimaryButton(tr("保存并继续", "Save and continue"), enabled = false, tag = "setup_primary_button") {}
-                            TextButton(
-                                onClick = { next() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("setup_api_key_later_button")
-                            ) {
-                                Text(tr("稍后再设置", "Set it later"))
-                            }
+                            SetupStep.PERMISSION, SetupStep.BACKGROUND ->
+                                PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
+                            SetupStep.DONE ->
+                                PrimaryButton(tr("开始使用", "Start using DSHN"), tag = "setup_complete_button") { finishSetup() }
                         }
                     }
-                    SetupStep.PERMISSION, SetupStep.BACKGROUND ->
-                        PrimaryButton(tr("下一步", "Next"), tag = "setup_primary_button") { next() }
-                    SetupStep.DONE ->
-                        PrimaryButton(tr("开始使用", "Start using DSHN"), tag = "setup_complete_button") { finishSetup() }
                 }
             }
         }
@@ -288,97 +320,141 @@ private fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(50.dp)
             .testTag(tag)
-    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
+    ) { Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
-private fun StepDots(current: Int, total: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun StepSegments(current: Int, total: Int, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         for (i in 0 until total) {
-            val w by animateDpAsState(if (i == current) 22.dp else 7.dp, label = "dot$i")
+            val active = i <= current
+            val color by animateColorAsState(
+                targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                label = "stepSeg$i"
+            )
             Box(
                 Modifier
-                    .height(7.dp)
-                    .width(w)
+                    .weight(1f)
+                    .height(6.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (i <= current) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant
-                    )
+                    .background(color)
             )
         }
     }
 }
 
 @Composable
-private fun StepHeader(title: String, subtitle: String) {
-    Spacer(Modifier.height(12.dp))
-    Text(title, style = MaterialTheme.typography.headlineSmall)
+private fun ColumnScope.StepHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Spacer(Modifier.height(10.dp))
+    DshnIconWell(
+        icon = icon,
+        tint = MaterialTheme.colorScheme.primary,
+        size = 54.dp,
+        cornerRadius = 17.dp,
+        iconSize = 27.dp,
+        modifier = Modifier.align(Alignment.CenterHorizontally)
+    )
+    Spacer(Modifier.height(14.dp))
+    Text(
+        title,
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth()
+    )
     Spacer(Modifier.height(6.dp))
-    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+    )
     Spacer(Modifier.height(20.dp))
 }
 
 @Composable
-private fun FeatureRow(icon: ImageVector, title: String, text: String) {
-    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(vertical = 8.dp)) {
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(44.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-            }
-        }
+private fun FeatureCardRow(icon: ImageVector, title: String, text: String) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        DshnIconWell(
+            icon = icon,
+            tint = MaterialTheme.colorScheme.primary,
+            size = 40.dp,
+            cornerRadius = 12.dp,
+            iconSize = 20.dp
+        )
         Spacer(Modifier.width(14.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 private fun ColumnScope.WelcomeStep() {
-    Spacer(Modifier.height(28.dp))
-    BrandMark(size = 84.dp, modifier = Modifier.align(Alignment.CenterHorizontally))
     Spacer(Modifier.height(22.dp))
+    BrandMark(size = 82.dp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    Spacer(Modifier.height(20.dp))
     Text(
         tr("欢迎使用 DSHN", "Welcome to DSHN"),
         style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(Modifier.height(6.dp))
     Text(
         tr("把 DeepSeek Harness 编码智能体装进手机", "The DeepSeek Harness coding agent, native on your phone"),
-        style = MaterialTheme.typography.bodyLarge,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
     )
-    Spacer(Modifier.height(32.dp))
-    FeatureRow(
-        Icons.Rounded.Terminal,
-        tr("本地 Ubuntu 容器", "Local Ubuntu container"),
-        tr("免 Root、免 Termux，命令直接在手机上执行", "No root or Termux needed; commands run right on the phone")
-    )
-    FeatureRow(
-        Icons.Rounded.Forum,
-        tr("原生对话体验", "Native chat experience"),
-        tr("流式回复、工具卡片，关键操作逐次由你确认", "Streaming replies, tool cards and per-step approvals")
-    )
-    FeatureRow(
-        Icons.Rounded.Shield,
-        tr("安全默认", "Safe by default"),
-        tr("设备能力默认全部关闭，API Key 加密保存", "Device access is off by default; your API key is encrypted")
-    )
+    Spacer(Modifier.height(26.dp))
+    SettingsGroup(title = null) {
+        FeatureCardRow(
+            Icons.Rounded.Terminal,
+            tr("本地 Ubuntu 容器 + 内置 pnpm", "Local Ubuntu container + bundled pnpm"),
+            tr("免 Root、免 Termux，离线集成 Node 24、DSH 与 pnpm 10.34.9", "Rootless & offline — ships Ubuntu 24.04, Node 24, DSH & pnpm 10.34.9")
+        )
+        SettingsDivider(indent = 70.dp)
+        FeatureCardRow(
+            Icons.Rounded.Forum,
+            tr("原生对话与实时速率", "Native chat & live telemetry"),
+            tr("流式回复、工具卡片、tok/s 速度统计，关键操作逐次由你确认", "Streaming replies, tool cards, tok/s speed metrics & per-step approvals")
+        )
+        SettingsDivider(indent = 70.dp)
+        FeatureCardRow(
+            Icons.Rounded.Shield,
+            tr("安全默认", "Safe by default"),
+            tr("设备桥能力默认全部关闭，所有凭证经 AndroidKeyStore 加密保存", "Device bridge is off by default; all credentials use AndroidKeyStore")
+        )
+    }
 }
 
 @Composable
-private fun EnvironmentStep(vm: SetupViewModel) {
+private fun ColumnScope.EnvironmentStep(vm: SetupViewModel) {
     val manifest by vm.envManifest.collectAsStateWithLifecycle()
     val bundled by vm.bundledEnvManifest.collectAsStateWithLifecycle()
     val install by vm.envInstallProgress.collectAsStateWithLifecycle()
@@ -386,11 +462,12 @@ private fun EnvironmentStep(vm: SetupViewModel) {
     var showGuide by rememberSaveable { mutableStateOf(false) }
 
     StepHeader(
-        tr("准备运行环境", "Prepare the runtime"),
-        if (bundled != null) {
+        icon = Icons.Rounded.Storage,
+        title = tr("准备本地运行环境", "Prepare local runtime"),
+        subtitle = if (bundled != null) {
             tr(
-                "安装包已内置 Ubuntu ${bundled!!.ubuntuVersion}、Node.js ${bundled!!.nodeVersion} 与 DSH ${bundled!!.dshVersion}，首次启动会自动解压，无需电脑。",
-                "This APK includes Ubuntu ${bundled!!.ubuntuVersion}, Node.js ${bundled!!.nodeVersion} and DSH ${bundled!!.dshVersion}. It unpacks automatically on-device — no PC needed."
+                "安装包已离线内置 Ubuntu ${bundled!!.ubuntuVersion}、Node.js ${bundled!!.nodeVersion}、DSH ${bundled!!.dshVersion} 与 pnpm 10.34.9，无需电脑。",
+                "This APK bundles Ubuntu ${bundled!!.ubuntuVersion}, Node.js ${bundled!!.nodeVersion}, DSH ${bundled!!.dshVersion} & pnpm 10.34.9 offline — no PC needed."
             )
         } else {
             tr("DSHN 在手机里用一个 Ubuntu 容器运行 DSH，这里确认它已准备好。", "DSHN runs DSH inside an Ubuntu container on your phone. Let's make sure it's ready.")
@@ -419,20 +496,13 @@ private fun EnvironmentStep(vm: SetupViewModel) {
         targetDshVersion = EnvManager.TARGET_DSH_VERSION,
         assetBundleHash = manifest.assetBundleHash
     )
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(vertical = 6.dp)) {
-            checks.forEachIndexed { i, c ->
-                if (i > 0) SettingsDivider(indent = 52.dp)
-                CheckRow(c, checking || install.inProgress)
-            }
+    SettingsGroup(title = tr("组件就绪状态", "Component status")) {
+        checks.forEachIndexed { i, c ->
+            if (i > 0) SettingsDivider(indent = 60.dp)
+            CheckRow(c, checking || install.inProgress)
         }
     }
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(14.dp))
     if (!manifest.rootfsReady && bundled != null && !install.inProgress) {
         Button(
             onClick = { vm.installBundledEnvironment(reinstall = false) },
@@ -451,6 +521,7 @@ private fun EnvironmentStep(vm: SetupViewModel) {
     OutlinedButton(
         onClick = { vm.refreshEnvironment() },
         enabled = !checking && !install.inProgress,
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("setup_recheck_env_button")
@@ -493,7 +564,7 @@ private fun EnvironmentStep(vm: SetupViewModel) {
 }
 
 @Composable
-private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> Unit) {
+private fun ColumnScope.ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> Unit) {
     val ctx = LocalContext.current
     val isZh = LocalIsZh.current
     val masked by vm.apiKeyMasked.collectAsStateWithLifecycle()
@@ -501,9 +572,10 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
     val accountState by vm.deepSeekAccountState.collectAsStateWithLifecycle()
 
     StepHeader(
-        tr("连接 DeepSeek 或模型服务", "Connect DeepSeek or model"),
-        tr(
-            "可以直接登录 DeepSeek 开放平台官方账号，或输入官方 API Key；第三方 OpenAI 接口可在进入应用后于设置中添加。",
+        icon = Icons.Rounded.Key,
+        title = tr("连接 DeepSeek 或模型服务", "Connect DeepSeek or model"),
+        subtitle = tr(
+            "可以直接登录 DeepSeek 开放平台官方账号，或输入官方 API Key；第三方 OpenAI 接口可在设置中添加。",
             "Sign in with your official DeepSeek account or enter an official API key. Third-party OpenAI providers can also be added in Settings."
         )
     )
@@ -534,7 +606,7 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
             }
         )
         Column(
-            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (!accountState.error.isNullOrBlank()) {
@@ -544,11 +616,11 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
                 if (accountState.signingIn) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         accountState.authorizeUrl?.let { url ->
-                            FilledTonalButton(onClick = { openUrl(ctx, url) }) {
+                            FilledTonalButton(onClick = { openUrl(ctx, url) }, shape = RoundedCornerShape(12.dp)) {
                                 Text(tr("重新打开授权页", "Open auth page"))
                             }
                         }
-                        OutlinedButton(onClick = { vm.cancelDeepSeekAccountSignIn() }) {
+                        OutlinedButton(onClick = { vm.cancelDeepSeekAccountSignIn() }, shape = RoundedCornerShape(12.dp)) {
                             Text(tr("取消", "Cancel"))
                         }
                     }
@@ -559,6 +631,7 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
                                 openUrl(ctx, url)
                             }
                         },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("setup_deepseek_signin_button")
@@ -574,38 +647,35 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
 
     Spacer(Modifier.height(16.dp))
 
-    Text(
-        tr("方式二：DeepSeek 官方 API Key", "Option 2: DeepSeek official API key"),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(Modifier.height(10.dp))
-
-    if (hasApiKey) {
-        InfoBanner(
-            title = tr("已设置官方 API Key", "Official API key is set"),
-            text = (masked ?: "sk-••••••••") + tr("。如需更换，在下方输入新的 Key。", ". Enter a new key below to replace it."),
-            tone = PillTone.SUCCESS
-        )
-        Spacer(Modifier.height(12.dp))
+    SettingsGroup(tr("方式二：DeepSeek 官方 API Key", "Option 2: DeepSeek official API key")) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (hasApiKey) {
+                InfoBanner(
+                    title = tr("已设置官方 API Key", "Official API key is set"),
+                    text = (masked ?: "sk-••••••••") + tr("。如需更换，在下方输入新的 Key。", ". Enter a new key below to replace it."),
+                    tone = PillTone.SUCCESS
+                )
+            }
+            ApiKeyField(draft, onDraft)
+            TextButton(onClick = { openUrl(ctx, DEEPSEEK_API_KEYS_URL) }) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr("还没有 Key？去 DeepSeek 开放平台创建", "No key yet? Create one on the DeepSeek platform"))
+            }
+        }
     }
 
-    ApiKeyField(draft, onDraft)
-
-    Spacer(Modifier.height(8.dp))
-    TextButton(onClick = { openUrl(ctx, DEEPSEEK_API_KEYS_URL) }) {
-        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(tr("还没有 Key？去 DeepSeek 开放平台创建", "No key yet? Create one on the DeepSeek platform"))
-    }
     Spacer(Modifier.height(12.dp))
-    Row(verticalAlignment = Alignment.Top) {
+    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(horizontal = 4.dp)) {
         Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.width(8.dp))
         Text(
             tr(
-                "账号凭证与 API Key 均用 AndroidKeyStore 加密保存。如需使用其他 OpenAI 格式第三方模型，完成向导后在「设置 › 模型与 API Key」中独立配置并手动拉取模型即可。",
-                "Account tokens and API keys are encrypted with AndroidKeyStore. Third-party OpenAI-compatible APIs can be configured separately under Settings › Model & API key."
+                "账号凭证与 API Key 均用 AndroidKeyStore 加密保存。第三方 OpenAI 格式模型可在完成后于「设置 › 模型与 API Key」独立配置。",
+                "Account tokens and API keys are encrypted with AndroidKeyStore. Third-party OpenAI-compatible APIs can be configured under Settings › Model & API key."
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -614,17 +684,18 @@ private fun ApiKeyStep(vm: SetupViewModel, draft: String, onDraft: (String) -> U
 }
 
 @Composable
-private fun PermissionStep(vm: SetupViewModel) {
+private fun ColumnScope.PermissionStep(vm: SetupViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     StepHeader(
-        tr("DSH 可以做多少事？", "How much can DSH do?"),
-        tr("选择智能体在容器里的执行权限，之后随时可以在设置里修改。", "Pick what the agent may do inside the container. You can change this later.")
+        icon = Icons.Rounded.Security,
+        title = tr("DSH 可以做多少事？", "How much can DSH do?"),
+        subtitle = tr("选择智能体在容器里的执行权限，之后随时可以在设置里修改。", "Pick what the agent may do inside the container. You can change this later.")
     )
     PermissionTierCards(selected = settings.permissionMode, onSelect = { vm.setPermissionTier(it) })
 }
 
 @Composable
-private fun BackgroundStep() {
+private fun ColumnScope.BackgroundStep() {
     val ctx = LocalContext.current
     val tick = rememberResumeTick()
     val notifOk = remember(tick) { hasNotificationPermission(ctx) }
@@ -633,8 +704,9 @@ private fun BackgroundStep() {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifAsked = true }
 
     StepHeader(
-        tr("保持后台运行", "Keep running in background"),
-        tr("长任务需要在息屏或切到后台时继续。下面两项建议开启。", "Long tasks should keep going when the screen is off. These two are recommended.")
+        icon = Icons.Rounded.BatteryChargingFull,
+        title = tr("保持后台运行", "Keep running in background"),
+        subtitle = tr("长任务需要在息屏或切到后台时继续。下面两项建议开启。", "Long tasks should keep going when the screen is off. These two are recommended.")
     )
     SettingsGroup(title = null) {
         SettingsRow(
@@ -643,14 +715,17 @@ private fun BackgroundStep() {
             icon = Icons.Rounded.Notifications,
             showChevron = false,
             trailing = {
-                if (notifOk) StatusPill(tr("已允许", "Allowed"), PillTone.SUCCESS)
-                else FilledTonalButton(onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifAsked) {
-                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        openNotificationSettings(ctx)
+                if (notifOk) StatusPill(tr("已允许", "Allowed"), PillTone.SUCCESS, showDot = true)
+                else FilledTonalButton(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifAsked) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            openNotificationSettings(ctx)
+                        }
                     }
-                }) { Text(tr("允许", "Allow")) }
+                ) { Text(tr("允许", "Allow")) }
             }
         )
         SettingsDivider()
@@ -658,10 +733,14 @@ private fun BackgroundStep() {
             title = tr("电池不受限制", "Unrestricted battery"),
             subtitle = tr("避免系统在后台把运行环境杀掉", "Prevents the system from killing the runtime"),
             icon = Icons.Rounded.BatteryChargingFull,
+            iconTint = LocalDshnColors.current.success,
             showChevron = false,
             trailing = {
-                if (batteryOk) StatusPill(tr("已设置", "Done"), PillTone.SUCCESS)
-                else FilledTonalButton(onClick = { requestIgnoreBatteryOptimizations(ctx) }) { Text(tr("设置", "Set")) }
+                if (batteryOk) StatusPill(tr("已设置", "Done"), PillTone.SUCCESS, showDot = true)
+                else FilledTonalButton(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = { requestIgnoreBatteryOptimizations(ctx) }
+                ) { Text(tr("设置", "Set")) }
             }
         )
     }
@@ -684,11 +763,16 @@ private fun DoneStep(vm: SetupViewModel) {
     val install by vm.envInstallProgress.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val semantic = LocalDshnColors.current
-    Spacer(Modifier.height(36.dp))
+    Spacer(Modifier.height(28.dp))
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Surface(shape = CircleShape, color = semantic.successContainer, modifier = Modifier.size(88.dp)) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = semantic.successContainer,
+            border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.25f)),
+            modifier = Modifier.size(84.dp)
+        ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(48.dp))
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(44.dp))
             }
         }
     }
@@ -697,6 +781,7 @@ private fun DoneStep(vm: SetupViewModel) {
     Text(
         if (allReady) tr("一切就绪", "You're all set") else tr("基本设置完成", "Basic setup done"),
         style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
     )
@@ -720,7 +805,7 @@ private fun DoneStep(vm: SetupViewModel) {
         hasAnyCredential -> tr("第三方已配置", "Third-party set")
         else -> tr("未配置", "Missing")
     }
-    SettingsGroup(title = null) {
+    SettingsGroup(title = tr("配置摘要", "Summary")) {
         SummaryRow(tr("模型凭证", "Model access"), credStatus, hasAnyCredential)
         SettingsDivider(indent = 16.dp)
         SummaryRow(
@@ -745,7 +830,7 @@ private fun SummaryRow(title: String, value: String, ok: Boolean) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         StatusPill(value, if (ok) PillTone.SUCCESS else PillTone.WARNING, showDot = true)
     }
 }

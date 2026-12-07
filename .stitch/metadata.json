@@ -1,0 +1,43 @@
+{
+  "projectId": "10300258433640136518",
+  "title": "DSHN 0.4.0-rc.3 Secondary Screens Redesign",
+  "designSystemPath": ".stitch/DESIGN.md",
+  "designSystemAssetId": "assets/15405115006601264288",
+  "screens": {
+    "settings-home": {
+      "screenId": "d39f6110ad5b4ca6af08234d5b376950",
+      "title": "DSHN 设置中心",
+      "htmlPath": ".stitch/designs/settings-home.html"
+    },
+    "plugins": {
+      "screenId": "052d74ce77234725a6817ccf24ad618b",
+      "title": "DSHN 插件管理",
+      "htmlPath": ".stitch/designs/plugins.html"
+    },
+    "terminal": {
+      "screenId": "858ea415fa0d474bbd9fce7b01e96cb2",
+      "title": "DSHN 交互终端",
+      "htmlPath": ".stitch/designs/terminal.html"
+    },
+    "device-bridge": {
+      "screenId": "8c9fbcd3cdce40f3a44df347b44dc284",
+      "title": "DSHN 设备桥与 Root",
+      "htmlPath": ".stitch/designs/device-bridge.html"
+    },
+    "model-settings": {
+      "screenId": "67426f57c5f74edbb913e773b9ec2121",
+      "title": "DSHN 模型与 API Key",
+      "htmlPath": null
+    },
+    "environment-settings": {
+      "screenId": "52a235830fe24be29626a082f702f3f2",
+      "title": "DSHN 运行环境",
+      "htmlPath": ".stitch/designs/environment-settings.html"
+    },
+    "setup-wizard": {
+      "screenId": "f9b72dc7008648f5961503a09f39892f",
+      "title": "DSHN 首次运行引导 - 准备本地运行环境",
+      "htmlPath": ".stitch/designs/setup-wizard.html"
+    }
+  }
+}

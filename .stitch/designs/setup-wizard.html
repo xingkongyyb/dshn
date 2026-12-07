@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>DSHN - 准备本地运行环境</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary-fixed-variant": "#394665",
+            "primary": "#284adf",
+            "surface-container-lowest": "#ffffff",
+            "inverse-primary": "#bac3ff",
+            "on-tertiary-fixed-variant": "#005048",
+            "inverse-on-surface": "#eff1f5",
+            "tertiary-fixed": "#8ef4e4",
+            "on-error-container": "#93000a",
+            "surface-dim": "#d9dade",
+            "error": "#ba1a1a",
+            "on-tertiary": "#ffffff",
+            "secondary": "#515e7e",
+            "outline": "#747687",
+            "on-secondary-container": "#525f7e",
+            "on-surface": "#191c1f",
+            "on-primary-fixed": "#001159",
+            "secondary-container": "#ccdaff",
+            "on-tertiary-fixed": "#00201c",
+            "tertiary-fixed-dim": "#71d8c8",
+            "on-background": "#191c1f",
+            "primary-container": "#4766f9",
+            "on-surface-variant": "#444655",
+            "on-primary": "#ffffff",
+            "inverse-surface": "#2e3134",
+            "secondary-fixed-dim": "#b9c6ea",
+            "secondary-fixed": "#d9e2ff",
+            "surface-container-highest": "#e1e2e6",
+            "error-container": "#ffdad6",
+            "on-error": "#ffffff",
+            "primary-fixed-dim": "#bac3ff",
+            "on-secondary": "#ffffff",
+            "surface-variant": "#e1e2e6",
+            "surface-bright": "#f8f9fd",
+            "surface": "#f8f9fd",
+            "surface-container": "#edeef2",
+            "tertiary": "#00685d",
+            "on-tertiary-container": "#f4fffb",
+            "on-primary-container": "#fffbff",
+            "surface-tint": "#2b4de1",
+            "on-primary-fixed-variant": "#0031c6",
+            "primary-fixed": "#dee1ff",
+            "tertiary-container": "#008376",
+            "surface-container-low": "#f2f3f7",
+            "outline-variant": "#c4c5d8",
+            "background": "#f8f9fd",
+            "on-secondary-fixed": "#0c1b37",
+            "surface-container-high": "#e7e8ec"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xs": "0.25rem",
+            "gutter": "1rem",
+            "space-sm": "0.5rem",
+            "space-xl": "2rem",
+            "margin": "1.25rem",
+            "space-md": "1rem",
+            "space-lg": "1.5rem"
+          },
+          "fontFamily": {
+            "label-md": [
+              "JetBrains Mono"
+            ],
+            "headline-sm": [
+              "Plus Jakarta Sans"
+            ],
+            "headline-md": [
+              "Plus Jakarta Sans"
+            ],
+            "label-lg": [
+              "JetBrains Mono"
+            ],
+            "headline-lg": [
+              "Plus Jakarta Sans"
+            ],
+            "body-sm": [
+              "Plus Jakarta Sans"
+            ],
+            "body-md": [
+              "Plus Jakarta Sans"
+            ],
+            "body-lg": [
+              "Plus Jakarta Sans"
+            ],
+            "label-sm": [
+              "JetBrains Mono"
+            ]
+          },
+          "fontSize": {
+            "label-md": [
+              "12px",
+              {
+                "lineHeight": "16px",
+                "fontWeight": "500"
+              }
+            ],
+            "headline-sm": [
+              "18px",
+              {
+                "lineHeight": "24px",
+                "fontWeight": "600"
+              }
+            ],
+            "headline-md": [
+              "22px",
+              {
+                "lineHeight": "28px",
+                "fontWeight": "600"
+              }
+            ],
+            "label-lg": [
+              "14px",
+              {
+                "lineHeight": "20px",
+                "fontWeight": "500"
+              }
+            ],
+            "headline-lg": [
+              "28px",
+              {
+                "lineHeight": "34px",
+                "fontWeight": "700"
+              }
+            ],
+            "body-sm": [
+              "12px",
+              {
+                "lineHeight": "16px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-md": [
+              "14px",
+              {
+                "lineHeight": "20px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-lg": [
+              "16px",
+              {
+                "lineHeight": "24px",
+                "fontWeight": "400"
+              }
+            ],
+            "label-sm": [
+              "11px",
+              {
+                "lineHeight": "14px",
+                "fontWeight": "500"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes spin-slow {
+      from {
+        transform: rotate(0deg);
+      }
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    .animate-spin-slow {
+      animation: spin-slow 1.6s linear infinite;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface min-h-screen flex flex-col justify-between antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
+<div class="w-full max-w-md mx-auto flex-1 flex flex-col">
+<header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm px-margin pt-space-md pb-space-sm flex items-center justify-between gap-space-sm">
+<div class="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant/60 shrink-0">
+<span class="font-label-sm text-label-sm text-on-surface-variant tabular-nums">步骤 2 / 6</span>
+</div>
+<div aria-label="安装进度" class="flex-1 flex items-center gap-1.5 px-space-xs">
+<div class="h-1.5 flex-1 rounded-full bg-primary-container transition-all duration-300"></div>
+<div class="h-1.5 flex-1 rounded-full bg-primary-container transition-all duration-300"></div>
+<div class="h-1.5 flex-1 rounded-full bg-surface-container-high transition-all duration-300"></div>
+<div class="h-1.5 flex-1 rounded-full bg-surface-container-high transition-all duration-300"></div>
+<div class="h-1.5 flex-1 rounded-full bg-surface-container-high transition-all duration-300"></div>
+<div class="h-1.5 flex-1 rounded-full bg-surface-container-high transition-all duration-300"></div>
+</div>
+<button aria-label="切换主题或跳过" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low active:scale-95 transition-all duration-150 shrink-0" type="button">
+<span class="material-symbols-outlined text-[20px]">contrast</span>
+</button>
+</header>
+<main class="flex-1 px-margin pt-space-md pb-space-xl flex flex-col gap-gutter">
+<section class="flex flex-col items-center text-center pt-space-sm pb-space-xs">
+<div class="w-14 h-14 rounded-[18px] bg-primary-fixed/70 border border-primary-fixed-dim/50 flex items-center justify-center mb-space-md">
+<span class="material-symbols-outlined text-primary text-[28px]" style="font-variation-settings: 'FILL' 1;">terminal</span>
+</div>
+<h1 class="font-headline-md text-headline-md text-on-surface tracking-tight mb-space-xs">准备本地运行环境</h1>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-[330px] leading-relaxed">
+          DSHN 将在应用私有空间内离线解压 Ubuntu 24.04、Node.js 24、DSH 0.2.2-rc.5 与内置 pnpm 10.34.9
+        </p>
+</section>
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] p-space-lg flex flex-col gap-space-md">
+<div class="flex items-end justify-between gap-space-sm">
+<div class="flex flex-col gap-space-xs">
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/60 w-fit">
+<span class="w-[7px] h-[7px] rounded-full bg-primary animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-on-primary-fixed-variant">正在初始化</span>
+</div>
+</div>
+<div class="font-headline-lg text-headline-lg text-on-surface tabular-nums leading-none">
+            74<span class="font-headline-sm text-headline-sm text-on-surface-variant ml-0.5">%</span>
+</div>
+</div>
+<div class="w-full h-2.5 bg-surface-container-low rounded-full overflow-hidden">
+<div class="h-full bg-primary rounded-full transition-all duration-500 ease-out" style="width: 74%;"></div>
+</div>
+<div class="flex items-center justify-between gap-space-sm pt-space-xs">
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate">3/4 · 正在释放内置 pnpm 与桥接脚本</span>
+<span class="font-label-md text-label-md text-on-surface-variant tabular-nums shrink-0">142 / 192 MB</span>
+</div>
+</section>
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-[20px] divide-y divide-outline-variant/40 overflow-hidden">
+<div class="px-space-md py-3.5 flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-[11px] bg-tertiary-fixed/50 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-tertiary text-[20px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium truncate">Ubuntu 24.04 根文件系统</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary shrink-0">已就绪</span>
+</div>
+<div class="px-space-md py-3.5 flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-[11px] bg-tertiary-fixed/50 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-tertiary text-[20px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium truncate">Node.js 24 运行时</span>
+</div>
+<span class="font-label-sm text-label-sm text-tertiary shrink-0">已就绪</span>
+</div>
+<div class="px-space-md py-3.5 flex items-center justify-between gap-space-sm bg-surface-container-low/50">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-[11px] bg-primary-fixed/70 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-primary text-[20px] animate-spin-slow">progress_activity</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-semibold truncate">内置 pnpm 10.34.9 与桥接脚本</span>
+</div>
+<span class="font-label-sm text-label-sm text-primary shrink-0">释放中</span>
+</div>
+<div class="px-space-md py-3.5 flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-[11px] bg-surface-container-low flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-outline text-[20px]">schedule</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface-variant truncate">DSH 0.2.2-rc.5 核心</span>
+</div>
+<span class="font-label-sm text-label-sm text-outline shrink-0">等待中</span>
+</div>
+</section>
+</main>
+</div>
+<footer class="sticky bottom-0 z-20 bg-surface/95 backdrop-blur-sm border-t border-outline-variant/40 w-full">
+<div class="max-w-md mx-auto px-margin py-space-md flex items-center justify-between gap-space-md">
+<button class="h-12 px-space-md rounded-[14px] font-body-md text-body-md font-medium text-on-surface-variant hover:bg-surface-container-low active:scale-95 transition-all duration-150" type="button">
+        上一步
+      </button>
+<button class="h-12 flex-1 rounded-[14px] bg-primary text-on-primary font-body-md text-body-md font-semibold hover:bg-primary-container active:scale-[0.98] transition-all duration-150 flex items-center justify-center gap-1.5" type="button">
+<span>下一步</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</footer>
+</body></html>

@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>运行环境 - DSHN</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "tertiary-fixed": "#8ef4e4",
+            "on-tertiary-container": "#f4fffb",
+            "primary-container": "#4766f9",
+            "on-primary-fixed": "#001159",
+            "on-surface-variant": "#444655",
+            "on-secondary-fixed": "#0c1b37",
+            "on-primary-container": "#fffbff",
+            "surface-tint": "#2b4de1",
+            "on-secondary-container": "#525f7e",
+            "inverse-on-surface": "#eff1f5",
+            "on-secondary": "#ffffff",
+            "secondary-fixed": "#d9e2ff",
+            "primary-fixed-dim": "#bac3ff",
+            "secondary-container": "#ccdaff",
+            "surface-container": "#edeef2",
+            "inverse-surface": "#2e3134",
+            "tertiary-fixed-dim": "#71d8c8",
+            "error-container": "#ffdad6",
+            "surface-container-high": "#e7e8ec",
+            "secondary-fixed-dim": "#b9c6ea",
+            "surface-container-lowest": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "on-primary": "#ffffff",
+            "on-tertiary-fixed-variant": "#005048",
+            "on-surface": "#191c1f",
+            "on-tertiary-fixed": "#00201c",
+            "surface-bright": "#f8f9fd",
+            "on-error-container": "#93000a",
+            "surface-dim": "#d9dade",
+            "outline": "#747687",
+            "primary-fixed": "#dee1ff",
+            "secondary": "#515e7e",
+            "on-error": "#ffffff",
+            "on-secondary-fixed-variant": "#394665",
+            "background": "#f8f9fd",
+            "surface": "#f8f9fd",
+            "tertiary-container": "#008376",
+            "surface-container-highest": "#e1e2e6",
+            "primary": "#284adf",
+            "surface-variant": "#e1e2e6",
+            "outline-variant": "#c4c5d8",
+            "surface-container-low": "#f2f3f7",
+            "tertiary": "#00685d",
+            "inverse-primary": "#bac3ff",
+            "error": "#ba1a1a",
+            "on-background": "#191c1f",
+            "on-primary-fixed-variant": "#0031c6"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xl": "2rem",
+            "space-lg": "1.5rem",
+            "space-md": "1rem",
+            "space-sm": "0.5rem",
+            "space-xs": "0.25rem",
+            "gutter": "1rem",
+            "margin": "1.25rem"
+          },
+          "fontFamily": {
+            "label-lg": ["JetBrains Mono"],
+            "body-sm": ["Plus Jakarta Sans"],
+            "headline-sm": ["Plus Jakarta Sans"],
+            "label-sm": ["JetBrains Mono"],
+            "headline-md": ["Plus Jakarta Sans"],
+            "body-md": ["Plus Jakarta Sans"],
+            "headline-lg": ["Plus Jakarta Sans"],
+            "body-lg": ["Plus Jakarta Sans"],
+            "label-md": ["JetBrains Mono"]
+          },
+          "fontSize": {
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "fontWeight": "500" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "fontWeight": "600" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg": ["28px", { "lineHeight": "34px", "fontWeight": "700" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      -webkit-tap-highlight-color: transparent;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface font-body-md text-body-md antialiased min-h-screen flex flex-col">
+<!-- TopAppBar -->
+<header class="sticky top-0 z-30 w-full bg-surface/95 backdrop-blur-md">
+<div class="flex items-center justify-between w-full px-margin h-14 max-w-md mx-auto">
+<div class="flex items-center gap-3">
+<button aria-label="返回" class="w-10 h-10 -ml-2 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container-low active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-on-surface" data-icon="arrow_back">arrow_back</span>
+</button>
+<div class="flex flex-col">
+<h1 class="font-headline-sm text-headline-sm text-on-surface font-bold tracking-tight leading-tight">运行环境</h1>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Ubuntu 24.04 · bxroot 沙箱</span>
+</div>
+</div>
+<div class="w-8"></div>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-md mx-auto px-margin pt-2 pb-10 flex flex-col gap-gutter">
+<!-- Top Status Hero Card -->
+<section class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-5 flex flex-col gap-4">
+<div class="flex items-center justify-between">
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tertiary-fixed/60 text-on-tertiary-fixed-variant" id="runtime-status-pill">
+<span class="w-2 h-2 rounded-full bg-tertiary animate-pulse" id="runtime-status-dot"></span>
+<span class="font-label-md text-label-md font-semibold" id="runtime-status-text">运行中</span>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-low px-2.5 py-1 rounded-lg">aarch64</span>
+</div>
+<div class="flex flex-col gap-1">
+<div class="font-label-lg text-label-lg text-on-surface tracking-tight" id="runtime-metrics">
+          PID 14820 · 运行时间 03:42:18
+        </div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+          隔离沙箱进程健康，本地桥接端口监听正常
+        </p>
+</div>
+<div class="grid grid-cols-2 gap-3 pt-1">
+<button class="h-12 rounded-xl bg-secondary-container text-on-secondary-container font-body-md text-body-md font-semibold flex items-center justify-center gap-2 hover:bg-secondary-fixed active:scale-95 transition-all duration-150" id="btn-restart" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="restart_alt">restart_alt</span>
+<span>重启运行环境</span>
+</button>
+<button class="h-12 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface font-body-md text-body-md font-medium flex items-center justify-center gap-2 hover:bg-surface-container-low active:scale-95 transition-all duration-150" id="btn-stop" type="button">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant" data-icon="stop_circle">stop_circle</span>
+<span>停止</span>
+</button>
+</div>
+</section>
+<!-- Grouped '组件健康检查' Card -->
+<section class="flex flex-col gap-2">
+<h2 class="font-label-md text-label-md text-on-surface-variant px-1">组件健康检查</h2>
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden divide-y divide-outline-variant/40">
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-tertiary text-[20px] shrink-0" data-icon="check_circle" data-weight="fill" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface truncate">Ubuntu 24.04 根文件系统</span>
+</div>
+<span class="font-label-md text-label-md text-tertiary shrink-0 ml-2">已就绪</span>
+</div>
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-tertiary text-[20px] shrink-0" data-icon="check_circle" data-weight="fill" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface truncate">Node.js 运行时</span>
+</div>
+<span class="font-label-md text-label-md text-on-surface-variant shrink-0 ml-2">v24.11.0</span>
+</div>
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-tertiary text-[20px] shrink-0" data-icon="check_circle" data-weight="fill" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface truncate">DeepSeek Harness</span>
+</div>
+<span class="font-label-md text-label-md text-on-surface-variant shrink-0 ml-2">0.2.2-rc.5</span>
+</div>
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-tertiary text-[20px] shrink-0" data-icon="check_circle" data-weight="fill" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface truncate">内置 pnpm</span>
+</div>
+<span class="font-label-md text-label-md text-on-surface-variant shrink-0 ml-2">10.34.9</span>
+</div>
+<div class="flex items-center justify-between px-4 py-3.5">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-tertiary text-[20px] shrink-0" data-icon="check_circle" data-weight="fill" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface truncate">桥接脚本与 Rust 核心</span>
+</div>
+<span class="font-label-md text-label-md text-tertiary shrink-0 ml-2">SHA-256 校验通过</span>
+</div>
+<div class="px-4 py-2.5 bg-surface-container-low/50 flex justify-end">
+<button class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-primary font-body-md text-body-md font-semibold hover:bg-primary-fixed/40 active:scale-95 transition-all duration-150" id="btn-recheck" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="refresh" id="recheck-icon">refresh</span>
+<span id="recheck-text">重新检测</span>
+</button>
+</div>
+</div>
+</section>
+<!-- Grouped '快照与维护' Card -->
+<section class="flex flex-col gap-2">
+<h2 class="font-label-md text-label-md text-on-surface-variant px-1">快照与维护</h2>
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden divide-y divide-outline-variant/40">
+<button class="w-full flex items-center justify-between px-4 py-3.5 hover:bg-surface-container-low active:scale-[0.99] transition-all duration-150 text-left" type="button">
+<div class="flex items-center gap-3.5">
+<div class="w-9 h-9 rounded-xl bg-primary-fixed/60 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]" data-icon="system_update_alt">system_update_alt</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium">升级 / 重装内置环境</span>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]" data-icon="chevron_right">chevron_right</span>
+</button>
+<button class="w-full flex items-center justify-between px-4 py-3.5 hover:bg-surface-container-low active:scale-[0.99] transition-all duration-150 text-left" type="button">
+<div class="flex items-center gap-3.5">
+<div class="w-9 h-9 rounded-xl bg-secondary-container/70 text-on-secondary-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]" data-icon="photo_camera">photo_camera</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium">创建环境快照</span>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]" data-icon="chevron_right">chevron_right</span>
+</button>
+<button class="w-full flex items-center justify-between px-4 py-3.5 hover:bg-surface-container-low active:scale-[0.99] transition-all duration-150 text-left" type="button">
+<div class="flex items-center gap-3.5">
+<div class="w-9 h-9 rounded-xl bg-surface-container text-on-surface-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]" data-icon="hard_drive">hard_drive</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium">工作区存储占用</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="font-label-md text-label-md text-on-surface-variant">412 MB</span>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]" data-icon="chevron_right">chevron_right</span>
+</div>
+</button>
+<button class="w-full flex items-center justify-between px-4 py-3.5 hover:bg-error-container/20 active:scale-[0.99] transition-all duration-150 text-left" type="button">
+<div class="flex items-center gap-3.5">
+<div class="w-9 h-9 rounded-xl bg-error-container/60 text-error flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]" data-icon="delete_forever">delete_forever</span>
+</div>
+<span class="font-body-md text-body-md text-error font-medium">重置运行环境</span>
+</div>
+<span class="material-symbols-outlined text-error/70 text-[20px]" data-icon="chevron_right">chevron_right</span>
+</button>
+</div>
+</section>
+</main>
+<!-- Subtle Toast Feedback -->
+<div class="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-full bg-inverse-surface text-inverse-on-surface font-body-sm text-body-sm opacity-0 pointer-events-none transition-opacity duration-200 z-50 whitespace-nowrap" id="toast">
+    操作已完成
+  </div>
+<script>
+    const toast = document.getElementById('toast');
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+      setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 2200);
+    }
+
+    const btnRecheck = document.getElementById('btn-recheck');
+    const recheckIcon = document.getElementById('recheck-icon');
+    const recheckText = document.getElementById('recheck-text');
+
+    btnRecheck.addEventListener('click', () => {
+      recheckIcon.classList.add('animate-spin');
+      recheckText.textContent = '检测中...';
+      setTimeout(() => {
+        recheckIcon.classList.remove('animate-spin');
+        recheckText.textContent = '重新检测';
+        showToast('所有 5 项组件校验通过');
+      }, 700);
+    });
+
+    const btnRestart = document.getElementById('btn-restart');
+    const btnStop = document.getElementById('btn-stop');
+    const statusPill = document.getElementById('runtime-status-pill');
+    const statusDot = document.getElementById('runtime-status-dot');
+    const statusText = document.getElementById('runtime-status-text');
+    const metrics = document.getElementById('runtime-metrics');
+
+    btnRestart.addEventListener('click', () => {
+      statusText.textContent = '正在重启...';
+      statusPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container';
+      statusDot.className = 'w-2 h-2 rounded-full bg-primary animate-ping';
+      setTimeout(() => {
+        statusPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tertiary-fixed/60 text-on-tertiary-fixed-variant';
+        statusDot.className = 'w-2 h-2 rounded-full bg-tertiary animate-pulse';
+        statusText.textContent = '运行中';
+        metrics.textContent = 'PID 15204 · 运行时间 00:00:01';
+        showToast('运行环境已重启');
+      }, 900);
+    });
+
+    btnStop.addEventListener('click', () => {
+      statusPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container text-on-surface-variant';
+      statusDot.className = 'w-2 h-2 rounded-full bg-outline';
+      statusText.textContent = '已停止';
+      metrics.textContent = 'PID -- · 运行时间 00:00:00';
+      showToast('沙箱运行环境已停止');
+    });
+  </script>
+</body></html>

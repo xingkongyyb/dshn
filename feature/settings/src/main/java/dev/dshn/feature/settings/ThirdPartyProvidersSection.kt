@@ -61,6 +61,7 @@ import dev.dshn.app.data.ThirdPartyModelEntry
 import dev.dshn.app.data.ThirdPartyProviderConfig
 import dev.dshn.app.data.isLoopbackBaseUrl
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
@@ -125,13 +126,11 @@ internal fun ThirdPartyProvidersSection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Hub,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                    DshnIconWell(
+                        icon = Icons.Rounded.Hub,
+                        tint = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         tr("已配置 ${providers.size} 个第三方服务商", "${providers.size} provider(s) configured"),
                         style = MaterialTheme.typography.titleSmall

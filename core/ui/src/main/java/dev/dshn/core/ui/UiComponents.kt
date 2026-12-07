@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 enum class PillTone { NEUTRAL, INFO, SUCCESS, WARNING, ERROR }
 
@@ -240,7 +242,7 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Layout scaffolds
+// Layout scaffolds & Stitch secondary design system primitives
 // ---------------------------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -260,11 +262,18 @@ fun SecondaryScaffold(
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.25).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (!subtitle.isNullOrBlank()) {
                             Text(
-                                subtitle,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -280,12 +289,143 @@ fun SecondaryScaffold(
                 actions = actions,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface
                 )
             )
         },
         content = content
     )
+}
+
+/** Tonal rounded-square icon well matching the DSHN Native Mobile Stitch design system. */
+@Composable
+fun DshnIconWell(
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    cornerRadius: Dp = 11.dp,
+    iconSize: Dp = 19.dp,
+    containerColor: Color = tint.copy(alpha = 0.12f)
+) {
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
+        }
+    }
+}
+
+/** Top summary hero card used across secondary hubs (Settings, Model, Environment, Bridge, About). */
+@Composable
+fun DshnHeroCard(
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val semantic = LocalDshnColors.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = if (highlighted) semantic.heroBg else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else semantic.cardBorder
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+    }
+}
+
+data class SegmentedOption<T>(
+    val value: T,
+    val label: String,
+    val icon: ImageVector? = null,
+    val enabled: Boolean = true,
+    val activeTint: Color? = null,
+    val testTag: String? = null
+)
+
+/** Tactile segmented pill control aligned with the Stitch secondary screens (Terminal, Plugins, Virtual Display). */
+@Composable
+fun <T> DshnSegmentedControl(
+    options: List<SegmentedOption<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    pillShape: Boolean = true
+) {
+    val semantic = LocalDshnColors.current
+    val outerShape = RoundedCornerShape(if (pillShape) 999.dp else 14.dp)
+    val innerShape = RoundedCornerShape(if (pillShape) 999.dp else 11.dp)
+    Surface(
+        shape = outerShape,
+        color = semantic.subtleBg,
+        border = BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (opt in options) {
+                val isSelected = opt.value == selected
+                val activeColor = opt.activeTint ?: MaterialTheme.colorScheme.primary
+                val textColor = when {
+                    !opt.enabled -> MaterialTheme.colorScheme.outline
+                    isSelected -> if (opt.activeTint != null) activeColor else MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val itemMod = Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clip(innerShape)
+                    .let { if (opt.testTag != null) it.testTag(opt.testTag) else it }
+                    .clickable(enabled = opt.enabled) { onSelect(opt.value) }
+                Surface(
+                    shape = innerShape,
+                    color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    shadowElevation = if (isSelected) 1.dp else 0.dp,
+                    border = if (isSelected) BorderStroke(0.5.dp, semantic.cardBorder) else null,
+                    modifier = itemMod
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .alpha(if (opt.enabled) 1f else 0.55f),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (opt.icon != null) {
+                            Icon(
+                                imageVector = opt.icon,
+                                contentDescription = null,
+                                tint = if (isSelected) activeColor else textColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(
+                            text = opt.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** A rounded group of settings rows with an optional caption above and footnote below. */
@@ -294,17 +434,31 @@ fun SettingsGroup(
     title: String?,
     modifier: Modifier = Modifier,
     footer: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val semantic = LocalDshnColors.current
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!title.isNullOrBlank()) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-            )
+        if (!title.isNullOrBlank() || trailingHeader != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                trailingHeader?.invoke()
+            }
         }
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -319,32 +473,19 @@ fun SettingsGroup(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 7.dp)
             )
         }
     }
 }
 
 @Composable
-fun SettingsDivider(indent: Dp = 56.dp) {
+fun SettingsDivider(indent: Dp = 64.dp) {
     HorizontalDivider(
         modifier = Modifier.padding(start = indent),
         thickness = 1.dp,
-        color = LocalDshnColors.current.cardBorder
+        color = LocalDshnColors.current.cardBorder.copy(alpha = 0.85f)
     )
-}
-
-@Composable
-private fun RowIcon(icon: ImageVector, tint: Color) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.12f),
-        modifier = Modifier.size(32.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        }
-    }
 }
 
 @Composable
@@ -363,17 +504,17 @@ fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 58.dp)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            RowIcon(icon, iconTint)
+            DshnIconWell(icon = icon, tint = iconTint)
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -388,10 +529,12 @@ fun SettingsRow(
             trailing()
         }
         if (onClick != null && showChevron) {
+            Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -411,17 +554,17 @@ fun SwitchRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 58.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            RowIcon(icon, iconTint)
+            DshnIconWell(icon = icon, tint = iconTint)
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -450,7 +593,8 @@ fun InfoBanner(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = bg,
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f))
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -497,6 +641,7 @@ fun InfoBanner(
                         Spacer(Modifier.width(4.dp))
                         Button(
                             onClick = onAction,
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = bg),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                         ) { Text(actionLabel) }
@@ -538,6 +683,7 @@ fun DshnSectionCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
     highlighted: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -549,21 +695,21 @@ fun DshnSectionCard(
         color = if (highlighted) semantic.heroBg else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else semantic.cardBorder
+            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else semantic.cardBorder
         )
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (icon != null) RowIcon(icon, MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = title, style = MaterialTheme.typography.titleMedium)
+                if (icon != null) DshnIconWell(icon = icon, tint = iconTint)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,

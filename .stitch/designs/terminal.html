@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>交互终端 - DSHN</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "error-container": "#ffdad6",
+            "tertiary-fixed-dim": "#71d8c8",
+            "inverse-surface": "#2e3134",
+            "on-error": "#ffffff",
+            "on-tertiary-container": "#f4fffb",
+            "on-surface-variant": "#444655",
+            "surface-bright": "#f8f9fd",
+            "surface-container-highest": "#e1e2e6",
+            "surface-container-lowest": "#ffffff",
+            "error": "#ba1a1a",
+            "on-tertiary": "#ffffff",
+            "background": "#f8f9fd",
+            "inverse-on-surface": "#eff1f5",
+            "secondary-fixed": "#d9e2ff",
+            "on-secondary-fixed": "#0c1b37",
+            "tertiary": "#00685d",
+            "outline-variant": "#c4c5d8",
+            "surface-variant": "#e1e2e6",
+            "primary-fixed-dim": "#bac3ff",
+            "on-secondary-fixed-variant": "#394665",
+            "secondary-container": "#ccdaff",
+            "tertiary-container": "#008376",
+            "surface-dim": "#d9dade",
+            "on-primary-container": "#fffbff",
+            "on-secondary-container": "#525f7e",
+            "outline": "#747687",
+            "surface-tint": "#2b4de1",
+            "on-primary-fixed": "#001159",
+            "on-secondary": "#ffffff",
+            "primary-container": "#4766f9",
+            "primary-fixed": "#dee1ff",
+            "inverse-primary": "#bac3ff",
+            "on-error-container": "#93000a",
+            "on-primary-fixed-variant": "#0031c6",
+            "on-tertiary-fixed": "#00201c",
+            "on-surface": "#191c1f",
+            "tertiary-fixed": "#8ef4e4",
+            "on-primary": "#ffffff",
+            "primary": "#284adf",
+            "surface-container-low": "#f2f3f7",
+            "on-background": "#191c1f",
+            "on-tertiary-fixed-variant": "#005048",
+            "surface-container": "#edeef2",
+            "secondary-fixed-dim": "#b9c6ea",
+            "surface-container-high": "#e7e8ec",
+            "surface": "#f8f9fd",
+            "secondary": "#515e7e"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-sm": "0.5rem",
+            "space-xs": "0.25rem",
+            "space-md": "1rem",
+            "space-lg": "1.5rem",
+            "space-xl": "2rem",
+            "gutter": "1rem",
+            "margin": "1.25rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Plus Jakarta Sans"],
+            "body-lg": ["Plus Jakarta Sans"],
+            "body-md": ["Plus Jakarta Sans"],
+            "label-md": ["JetBrains Mono"],
+            "headline-md": ["Plus Jakarta Sans"],
+            "headline-lg": ["Plus Jakarta Sans"],
+            "label-lg": ["JetBrains Mono"],
+            "body-sm": ["Plus Jakarta Sans"],
+            "label-sm": ["JetBrains Mono"]
+          },
+          "fontSize": {
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "fontWeight": "600" }],
+            "headline-lg": ["28px", { "lineHeight": "34px", "fontWeight": "700" }],
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "fontWeight": "500" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    @keyframes blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    .cursor-blink {
+      animation: blink 1.05s infinite;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface font-body-md antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
+<div class="mx-auto flex h-[884px] w-full max-w-md flex-col bg-surface">
+<!-- 1. Compact TopAppBar -->
+<header class="sticky top-0 z-20 flex h-14 w-full shrink-0 items-center justify-between bg-surface px-margin">
+<div class="flex items-center gap-space-sm">
+<button aria-label="返回" class="flex h-10 w-10 items-center justify-center rounded-full text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" type="button">
+<span class="material-symbols-outlined text-[22px]" data-icon="arrow_back">arrow_back</span>
+</button>
+<h1 class="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface">交互终端</h1>
+<span class="ml-space-xs inline-flex items-center gap-1.5 rounded-full bg-tertiary-fixed px-2.5 py-0.5 font-label-sm text-label-sm text-on-tertiary-fixed-variant">
+<span class="h-[7px] w-[7px] rounded-full bg-tertiary"></span>
+<span>已连接</span>
+</span>
+</div>
+<div class="flex items-center gap-1">
+<button aria-label="清空输出" class="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-all duration-150 hover:bg-surface-container-low active:scale-95" id="btn-clear" title="清空输出" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="delete_sweep">delete_sweep</span>
+</button>
+<button aria-label="重启会话" class="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-all duration-150 hover:bg-surface-container-low active:scale-95" id="btn-restart" title="重启会话" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="refresh">refresh</span>
+</button>
+</div>
+</header>
+<!-- 2. Segmented Mode Selector -->
+<div class="shrink-0 px-margin pb-space-sm pt-space-xs">
+<div class="grid grid-cols-2 gap-1 rounded-full bg-surface-container-low p-1">
+<button class="flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface-container-lowest font-body-md text-body-md font-semibold text-on-surface shadow-sm transition-all duration-150 active:scale-95" id="mode-ubuntu" type="button">
+<span>Ubuntu 容器</span>
+</button>
+<button class="flex h-9 items-center justify-center gap-1.5 rounded-full font-body-md text-body-md font-medium text-on-surface-variant transition-all duration-150 hover:text-on-surface active:scale-95" id="mode-host" type="button">
+<span class="material-symbols-outlined text-[16px]" data-icon="shield">shield</span>
+<span>宿主机 Root</span>
+</button>
+</div>
+</div>
+<!-- 3. Main Central Terminal Viewport Card -->
+<main class="flex min-h-0 flex-1 flex-col px-margin py-space-xs">
+<div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-outline-variant bg-on-surface text-inverse-on-surface" id="terminal-viewport">
+<div class="flex-1 overflow-y-auto p-space-md font-label-md text-label-md leading-relaxed" id="terminal-scroll">
+<div class="space-y-1 break-all" id="terminal-lines">
+<div class="flex flex-wrap gap-x-1.5">
+<span class="text-tertiary-fixed-dim">root@dshn:/workspace#</span>
+<span class="text-inverse-on-surface">dsh --version</span>
+</div>
+<div class="text-surface-variant">0.2.2-rc.5</div>
+<div class="flex flex-wrap gap-x-1.5 pt-1">
+<span class="text-tertiary-fixed-dim">root@dshn:/workspace#</span>
+<span class="text-inverse-on-surface">pnpm -v</span>
+</div>
+<div class="text-surface-variant">10.34.9</div>
+<div class="flex flex-wrap gap-x-1.5 pt-1">
+<span class="text-tertiary-fixed-dim">root@dshn:/workspace#</span>
+<span class="text-inverse-on-surface">ls -la</span>
+</div>
+<div class="text-outline-variant">total 32</div>
+<div class="text-surface-variant">drwxr-xr-x 4 root root 4096 May 12 10:24 <span class="text-primary-fixed-dim">.</span></div>
+<div class="text-surface-variant">drwxr-xr-x 1 root root 4096 May 12 09:58 <span class="text-primary-fixed-dim">..</span></div>
+<div class="text-surface-variant">-rw-r--r-- 1 root root 1240 May 12 10:20 package.json</div>
+<div class="text-surface-variant">-rw-r--r-- 1 root root  682 May 12 10:21 tsconfig.json</div>
+<div class="text-surface-variant">drwxr-xr-x 2 root root 4096 May 12 10:22 <span class="text-primary-fixed-dim">src</span></div>
+<div class="text-surface-variant">drwxr-xr-x 6 root root 4096 May 12 10:24 <span class="text-primary-fixed-dim">node_modules</span></div>
+</div>
+<!-- Active Prompt -->
+<div class="mt-1.5 flex items-center gap-x-1.5" id="terminal-active-prompt">
+<span class="text-tertiary-fixed-dim" id="prompt-prefix">root@dshn:/workspace#</span>
+<span class="text-inverse-on-surface" id="live-preview"></span>
+<span class="cursor-blink inline-block h-4 w-2 bg-tertiary-fixed-dim align-middle"></span>
+</div>
+</div>
+</div>
+</main>
+<!-- 4. Extra-Key Pill Ribbon -->
+<div class="shrink-0 py-space-sm">
+<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-margin">
+<button class="extra-key flex h-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 font-label-sm text-label-sm text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="ESC" type="button">ESC</button>
+<button class="extra-key flex h-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 font-label-sm text-label-sm text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="TAB" type="button">TAB</button>
+<button class="flex h-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 font-label-sm text-label-sm text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="CTRL" id="key-ctrl" type="button">CTRL</button>
+<button class="extra-key flex h-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 font-label-sm text-label-sm text-error transition-all duration-150 hover:bg-error-container active:scale-95" data-key="^C" type="button">^C</button>
+<button class="extra-key flex h-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 font-label-sm text-label-sm text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="^D" type="button">^D</button>
+<button aria-label="上箭头" class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="UP" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="keyboard_arrow_up">keyboard_arrow_up</span>
+</button>
+<button aria-label="下箭头" class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="DOWN" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="keyboard_arrow_down">keyboard_arrow_down</span>
+</button>
+<button aria-label="左箭头" class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="LEFT" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="keyboard_arrow_left">keyboard_arrow_left</span>
+</button>
+<button aria-label="右箭头" class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="RIGHT" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="keyboard_arrow_right">keyboard_arrow_right</span>
+</button>
+<button class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest font-label-md text-label-md text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="/" type="button">/</button>
+<button class="extra-key flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest font-label-md text-label-md text-on-surface transition-all duration-150 hover:bg-surface-container-low active:scale-95" data-key="|" type="button">|</button>
+</div>
+</div>
+<!-- 5. Bottom Ergonomic Input Dock -->
+<footer class="shrink-0 bg-surface-container-lowest px-margin pb-space-md pt-space-sm">
+<form class="flex items-center gap-2" id="cmd-form">
+<button class="flex h-12 shrink-0 items-center justify-center rounded-full border border-outline-variant bg-surface-container-low px-3 font-body-sm text-body-sm font-medium text-on-surface-variant transition-all duration-150 hover:bg-surface-container active:scale-95" id="toggle-send-mode" type="button">
+<span id="send-mode-label">实时 / 行发送</span>
+</button>
+<div class="relative flex flex-1 items-center">
+<input autocapitalize="off" autocomplete="off" autocorrect="off" class="h-12 w-full rounded-xl border border-outline-variant bg-surface-container-low px-3.5 font-label-lg text-label-lg text-on-surface placeholder:text-outline focus:border-primary focus:bg-surface-container-lowest focus:outline-none focus:ring-0" id="cmd-input" placeholder="输入命令..." spellcheck="false" type="text"/>
+</div>
+<button aria-label="发送命令" class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary transition-all duration-150 hover:bg-primary-container active:scale-95" type="submit">
+<span class="material-symbols-outlined text-[20px]" data-icon="send">send</span>
+</button>
+</form>
+</footer>
+</div>
+<script>
+    (function () {
+      const terminalLines = document.getElementById('terminal-lines');
+      const terminalScroll = document.getElementById('terminal-scroll');
+      const promptPrefix = document.getElementById('prompt-prefix');
+      const livePreview = document.getElementById('live-preview');
+      const cmdInput = document.getElementById('cmd-input');
+      const cmdForm = document.getElementById('cmd-form');
+      const btnClear = document.getElementById('btn-clear');
+      const btnRestart = document.getElementById('btn-restart');
+      const modeUbuntu = document.getElementById('mode-ubuntu');
+      const modeHost = document.getElementById('mode-host');
+      const keyCtrl = document.getElementById('key-ctrl');
+      const toggleSendMode = document.getElementById('toggle-send-mode');
+      const sendModeLabel = document.getElementById('send-mode-label');
+
+      const initialMarkup = terminalLines.innerHTML;
+      let currentPrompt = 'root@dshn:/workspace#';
+      let isLineMode = true;
+
+      function scrollToBottom() {
+        terminalScroll.scrollTop = terminalScroll.scrollHeight;
+      }
+
+      function appendLine(text, colorClass) {
+        const div = document.createElement('div');
+        div.className = colorClass || 'text-surface-variant';
+        div.textContent = text;
+        terminalLines.appendChild(div);
+      }
+
+      function appendCommand(cmd) {
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap gap-x-1.5 pt-1';
+        const prefixSpan = document.createElement('span');
+        prefixSpan.className = 'text-tertiary-fixed-dim';
+        prefixSpan.textContent = currentPrompt;
+        const cmdSpan = document.createElement('span');
+        cmdSpan.className = 'text-inverse-on-surface';
+        cmdSpan.textContent = cmd;
+        row.appendChild(prefixSpan);
+        row.appendChild(cmdSpan);
+        terminalLines.appendChild(row);
+      }
+
+      function runCommand(raw) {
+        const cmd = raw.trim();
+        if (!cmd) return;
+        appendCommand(cmd);
+
+        if (cmd === 'clear') {
+          terminalLines.innerHTML = '';
+        } else if (cmd === 'pwd') {
+          appendLine(currentPrompt.includes('workspace') ? '/workspace' : '/root');
+        } else if (cmd === 'whoami') {
+          appendLine('root');
+        } else if (cmd === 'dsh --version') {
+          appendLine('0.2.2-rc.5');
+        } else if (cmd === 'pnpm -v') {
+          appendLine('10.34.9');
+        } else {
+          appendLine(`bash: ${cmd.split(' ')[0]}: command executed`, 'text-outline-variant');
+        }
+        scrollToBottom();
+      }
+
+      cmdInput.addEventListener('input', () => {
+        livePreview.textContent = cmdInput.value;
+      });
+
+      cmdForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        runCommand(cmdInput.value);
+        cmdInput.value = '';
+        livePreview.textContent = '';
+      });
+
+      btnClear.addEventListener('click', () => {
+        terminalLines.innerHTML = '';
+        scrollToBottom();
+      });
+
+      btnRestart.addEventListener('click', () => {
+        terminalLines.innerHTML = initialMarkup;
+        scrollToBottom();
+      });
+
+      modeUbuntu.addEventListener('click', () => {
+        modeUbuntu.className = 'flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface-container-lowest font-body-md text-body-md font-semibold text-on-surface shadow-sm transition-all duration-150 active:scale-95';
+        modeHost.className = 'flex h-9 items-center justify-center gap-1.5 rounded-full font-body-md text-body-md font-medium text-on-surface-variant transition-all duration-150 hover:text-on-surface active:scale-95';
+        currentPrompt = 'root@dshn:/workspace#';
+        promptPrefix.textContent = currentPrompt;
+      });
+
+      modeHost.addEventListener('click', () => {
+        modeHost.className = 'flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface-container-lowest font-body-md text-body-md font-semibold text-on-surface shadow-sm transition-all duration-150 active:scale-95';
+        modeUbuntu.className = 'flex h-9 items-center justify-center gap-1.5 rounded-full font-body-md text-body-md font-medium text-on-surface-variant transition-all duration-150 hover:text-on-surface active:scale-95';
+        currentPrompt = 'root@android-host:/#';
+        promptPrefix.textContent = currentPrompt;
+      });
+
+      keyCtrl.addEventListener('click', () => {
+        keyCtrl.classList.toggle('bg-primary-fixed');
+        keyCtrl.classList.toggle('text-on-primary-fixed');
+        keyCtrl.classList.toggle('border-primary');
+      });
+
+      document.querySelectorAll('.extra-key').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-key');
+          if (key === '/' || key === '|') {
+            cmdInput.value += key;
+            livePreview.textContent = cmdInput.value;
+            cmdInput.focus();
+          } else if (key === '^C') {
+            appendCommand(cmdInput.value + '^C');
+            cmdInput.value = '';
+            livePreview.textContent = '';
+            scrollToBottom();
+          } else if (key === 'TAB') {
+            cmdInput.value += '  ';
+            livePreview.textContent = cmdInput.value;
+            cmdInput.focus();
+          }
+        });
+      });
+
+      toggleSendMode.addEventListener('click', () => {
+        isLineMode = !isLineMode;
+        sendModeLabel.textContent = isLineMode ? '实时 / 行发送' : '实时直连';
+      });
+    })();
+  </script>
+</body></html>

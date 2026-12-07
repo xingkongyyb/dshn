@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,14 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import kotlinx.coroutines.delay
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.ScreenSearchDesktop
@@ -45,11 +44,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,13 +62,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.bridge.AdbPairingStage
 import dev.dshn.app.bridge.RootAuthStatus
@@ -74,9 +80,15 @@ import dev.dshn.app.bridge.WirelessAdbClient
 import dev.dshn.app.data.VirtualDisplayResolutionPreset
 import dev.dshn.app.security.RootPolicyMode
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnHeroCard
+import dev.dshn.core.ui.DshnIconWell
+import dev.dshn.core.ui.DshnSectionCard
+import dev.dshn.core.ui.DshnSegmentedControl
 import dev.dshn.core.ui.InfoBanner
+import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
+import dev.dshn.core.ui.SegmentedOption
 import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
@@ -87,6 +99,7 @@ import dev.dshn.core.ui.openAccessibilitySettings
 import dev.dshn.core.ui.openAppDetails
 import dev.dshn.core.ui.openDeveloperOptions
 import dev.dshn.core.ui.tr
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,6 +112,7 @@ fun DeviceBridgeScreen(
     onOpenLab: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val semantic = LocalDshnColors.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val accConnected by vm.accessibilityConnected.collectAsStateWithLifecycle()
     val endpoints by vm.discoveredAdbEndpoints.collectAsStateWithLifecycle()
@@ -158,10 +172,12 @@ fun DeviceBridgeScreen(
     val anyOn = master || settings.allowAccessibilityRead || settings.allowAccessibilityControl ||
         settings.allowAdbBridge || settings.allowRootBridge || settings.allowVirtualDisplay
     val rootAuthorized = rootAuth.status == RootAuthStatus.AUTHORIZED
+    val adbReady = probe.authorized || pairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED
     val vdSupported = Build.VERSION.SDK_INT >= 34
 
     SecondaryScaffold(
         title = tr("设备桥与 Root", "Device bridge & Root"),
+        subtitle = tr("虚拟副屏与受控设备自动化", "Virtual display & controlled automation"),
         onBack = onBack,
         actions = {
             TextButton(
@@ -174,19 +190,85 @@ fun DeviceBridgeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // 1. Master Control Hero Card (Stitch device-bridge.html)
             item {
-                InfoBanner(
-                    text = tr(
-                        "设备桥让 DSH 能读取屏幕、点按操作、执行 ADB 或 Root 命令。所有能力默认关闭；确认弹窗支持记住同类操作免重复打扰，并全程记录审计日志。",
-                        "The device bridge lets DSH read the screen, tap, and run ADB or Root commands. Everything is off by default; prompts can remember approved categories for this session and all calls are audited."
-                    ),
-                    icon = Icons.Rounded.Shield,
-                    tone = PillTone.INFO
-                )
+                DshnHeroCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DshnIconWell(
+                            icon = Icons.Rounded.Shield,
+                            tint = if (master) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                            size = 40.dp,
+                            cornerRadius = 12.dp,
+                            iconSize = 20.dp
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = tr("启用设备桥", "Enable device bridge"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = tr(
+                                    "允许智能体在明确授权后读取屏幕、控制虚拟副屏或执行受控 ADB / Root 命令，全程记录审计日志。",
+                                    "Lets the agent inspect the screen, run virtual displays, or invoke allow-listed ADB/Root commands with full audit logs."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = master,
+                            onCheckedChange = { v -> vm.setBridgeEnabled(v) }
+                        )
+                    }
+
+                    HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.7f))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatusPill(
+                            text = if (rootAuthorized) tr("Root: 已就绪", "Root: Ready") else tr("Root: 未授权", "Root: Off"),
+                            tone = if (rootAuthorized) PillTone.SUCCESS else PillTone.NEUTRAL,
+                            showDot = true
+                        )
+                        StatusPill(
+                            text = if (adbReady) tr("无线 ADB: 已连接", "ADB: Ready") else tr("无线 ADB: 待连接", "ADB: Standby"),
+                            tone = if (adbReady) PillTone.SUCCESS else PillTone.NEUTRAL,
+                            showDot = true
+                        )
+                        StatusPill(
+                            text = if (accConnected) tr("无障碍: 已连接", "Acc: On") else tr("无障碍: 未开启", "Acc: Off"),
+                            tone = if (accConnected) PillTone.SUCCESS else PillTone.NEUTRAL,
+                            showDot = true
+                        )
+                    }
+
+                    if (anyOn) {
+                        OutlinedButton(
+                            onClick = { vm.lockAllDeviceBridgeSwitches() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bridge_lock_all_button")
+                        ) {
+                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("一键全部关闭并撤销 Root", "Turn everything off & revoke Root"))
+                        }
+                    }
+                }
             }
+
             if (bridgeSessionApprovals.hasAnyGrant) {
                 item {
                     val summaryText = if (bridgeSessionApprovals.trustAllNonMandatory) {
@@ -211,20 +293,224 @@ fun DeviceBridgeScreen(
                     )
                 }
             }
+
+            // 2. Featured Background Virtual Display Card (Stitch device-bridge.html)
+            if (vdSupported) {
+                item {
+                    val vdTone = when {
+                        vdState.active -> PillTone.SUCCESS
+                        vdState.starting -> PillTone.INFO
+                        !vdState.lastError.isNullOrBlank() -> PillTone.ERROR
+                        else -> PillTone.NEUTRAL
+                    }
+                    val vdLabel = when {
+                        vdState.active -> "Display #${vdState.displayId} · ${vdState.driver}"
+                        vdState.starting -> tr("启动中…", "Starting…")
+                        else -> tr("待机", "Standby")
+                    }
+                    val preset = settings.virtualDisplayPreset
+
+                    DshnSectionCard(
+                        title = tr("后台虚拟副屏", "Background virtual display"),
+                        subtitle = tr("Android 14+ 独立虚拟屏 · Rust JPEG 帧编码", "Android 14+ off-screen display · Rust JPEG"),
+                        icon = Icons.Rounded.Monitor,
+                        iconTint = if (vdState.active) semantic.success else MaterialTheme.colorScheme.primary,
+                        trailing = { StatusPill(vdLabel, vdTone, showDot = true) }
+                    ) {
+                        // Miniature dark screen preview / live interactive preview
+                        if (!vdState.active) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = semantic.terminalBg,
+                                border = BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${preset.width} × ${preset.height} · ${preset.dpi} dpi",
+                                        color = semantic.terminalFg,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = vdState.lastError?.takeIf { it.isNotBlank() }
+                                            ?: tr("独立后台屏幕不打扰主屏，需开启 Root 或无线 ADB 通道", "Runs off-screen without disturbing main display · requires Root or Wireless ADB"),
+                                        color = if (!vdState.lastError.isNullOrBlank()) MaterialTheme.colorScheme.error else semantic.terminalFg.copy(alpha = 0.65f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append("${vdState.width}×${vdState.height} @${vdState.dpi}dpi")
+                                        append(if (vdState.rustEncoder) " · Rust JPEG" else " · Android JPEG")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (vdState.topComponent.isNotBlank()) {
+                                    Text(
+                                        text = vdState.topComponent.substringAfterLast('/'),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Pill segmented resolution preset bar (Stitch device-bridge.html)
+                        DshnSegmentedControl(
+                            options = VirtualDisplayResolutionPreset.entries.map { p ->
+                                SegmentedOption(
+                                    value = p,
+                                    label = shortPresetLabel(p),
+                                    enabled = !vdState.starting,
+                                    testTag = "vd_preset_${p.name}"
+                                )
+                            },
+                            selected = settings.virtualDisplayPreset,
+                            onSelect = { vm.setVirtualDisplayPreset(it) }
+                        )
+
+                        // Primary + Secondary action row
+                        if (!vdState.active) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    enabled = !vdState.starting && (settings.allowRootBridge || settings.allowAdbBridge),
+                                    onClick = { vm.openVirtualDisplay() },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(vertical = 12.dp),
+                                    modifier = Modifier.weight(1.3f)
+                                ) {
+                                    if (vdState.starting) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                        Spacer(Modifier.width(6.dp))
+                                    } else {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(tr("启动虚拟副屏", "Start display"), maxLines = 1)
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenLab,
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(vertical = 12.dp),
+                                    modifier = Modifier.weight(0.9f)
+                                ) {
+                                    Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr("调试台", "Lab"), maxLines = 1)
+                                }
+                            }
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { vm.closeVirtualDisplay() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                ) { Text(tr("关闭虚拟屏", "Stop")) }
+                                FilledTonalButton(
+                                    onClick = { vm.sendVirtualDisplayKey("back") },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) { Text(tr("返回", "Back")) }
+                                FilledTonalButton(
+                                    onClick = { vm.refreshVirtualDisplayFrame(skipUnchanged = false) },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) { Text(tr("刷新", "Refresh")) }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = vdPkgDraft,
+                                    onValueChange = { vdPkgDraft = it },
+                                    singleLine = true,
+                                    label = { Text(tr("应用包名", "Package name")) },
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    enabled = vdPkgDraft.contains('.'),
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = { vm.launchAppOnVirtualDisplay(vdPkgDraft.trim()) }
+                                ) { Text(tr("打开", "Launch")) }
+                            }
+                            val previewBmp = remember(vdFrame?.timestampMs) {
+                                vdFrame?.jpegBytes?.let { bytes ->
+                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(vdState.width.toFloat() / vdState.height.toFloat())
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(semantic.terminalBg)
+                                    .pointerInput(vdState.width, vdState.height) {
+                                        detectTapGestures { offset ->
+                                            if (size.width > 0 && size.height > 0) {
+                                                val vx = (offset.x / size.width) * vdState.width
+                                                val vy = (offset.y / size.height) * vdState.height
+                                                vm.tapOnVirtualDisplay(vx, vy)
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (previewBmp != null) {
+                                    Image(
+                                        bitmap = previewBmp,
+                                        contentDescription = tr("后台虚拟屏实时预览（点击可操控）", "Live virtual display preview (tap to interact)"),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        tr("等待虚拟屏渲染首帧，点击上方「打开」启动一个应用试试", "Waiting for first frame; launch an app above to render"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.terminalFg.copy(alpha = 0.72f),
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Controllable Capabilities Card
             item {
-                SettingsGroup(tr("能力开关", "Capabilities")) {
-                    SwitchRow(
-                        title = tr("启用设备桥", "Enable device bridge"),
-                        subtitle = tr("总开关，关闭时会同时关闭下方全部子能力", "Master switch; turning it off resets all capabilities below"),
-                        icon = Icons.Rounded.PowerSettingsNew,
-                        checked = master,
-                        onCheckedChange = { v -> vm.setBridgeEnabled(v) }
-                    )
-                    SettingsDivider()
+                SettingsGroup(tr("可控设备能力", "Capabilities")) {
                     SwitchRow(
                         title = tr("读取屏幕与传感器", "Read screen & sensors"),
                         subtitle = tr("界面结构、截图、设备信息", "UI tree, screenshots, device info"),
                         icon = Icons.Rounded.ScreenSearchDesktop,
+                        iconTint = MaterialTheme.colorScheme.primary,
                         checked = settings.allowAccessibilityRead,
                         enabled = master,
                         onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityRead = v) } }
@@ -234,6 +520,7 @@ fun DeviceBridgeScreen(
                         title = tr("操控屏幕", "Control the screen"),
                         subtitle = tr("点按、滑动、输入文字、返回/主页", "Tap, swipe, type, back/home"),
                         icon = Icons.Rounded.TouchApp,
+                        iconTint = MaterialTheme.colorScheme.tertiary,
                         checked = settings.allowAccessibilityControl,
                         enabled = master,
                         onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityControl = v) } }
@@ -243,6 +530,7 @@ fun DeviceBridgeScreen(
                         title = tr("ADB 命令", "ADB commands"),
                         subtitle = tr("仅限白名单内的结构化命令", "Allow-listed, structured commands only"),
                         icon = Icons.Rounded.Cable,
+                        iconTint = MaterialTheme.colorScheme.primary,
                         checked = settings.allowAdbBridge,
                         enabled = master,
                         onCheckedChange = { v -> vm.updateSettings { it.copy(allowAdbBridge = v) } }
@@ -265,7 +553,8 @@ fun DeviceBridgeScreen(
                         } else {
                             tr("当前系统低于 Android 14，暂不支持", "Requires Android 14+ (API 34+)")
                         },
-                        icon = Icons.Rounded.ScreenSearchDesktop,
+                        icon = Icons.Rounded.Monitor,
+                        iconTint = semantic.success,
                         checked = settings.allowVirtualDisplay,
                         enabled = master && vdSupported,
                         onCheckedChange = { v ->
@@ -278,6 +567,7 @@ fun DeviceBridgeScreen(
                         title = tr("高危操作逐次确认", "Confirm risky actions"),
                         subtitle = tr("强烈建议保持开启", "Strongly recommended"),
                         icon = Icons.Rounded.Shield,
+                        iconTint = semantic.warning,
                         checked = settings.requirePerCallConfirmation,
                         onCheckedChange = { v ->
                             if (!v) confirmDisableConfirm = true
@@ -285,168 +575,9 @@ fun DeviceBridgeScreen(
                         }
                     )
                 }
-                if (anyOn) {
-                    OutlinedButton(
-                        onClick = { vm.lockAllDeviceBridgeSwitches() },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .testTag("bridge_lock_all_button")
-                    ) { Text(tr("一键全部关闭并撤销 Root", "Turn everything off & revoke Root")) }
-                }
             }
-            if (vdSupported) {
-                item {
-                    val vdTone = when {
-                        vdState.active -> PillTone.SUCCESS
-                        vdState.starting -> PillTone.INFO
-                        !vdState.lastError.isNullOrBlank() -> PillTone.ERROR
-                        else -> PillTone.NEUTRAL
-                    }
-                    val vdLabel = when {
-                        vdState.active -> "Display #${vdState.displayId} · ${vdState.driver}"
-                        vdState.starting -> tr("启动中…", "Starting…")
-                        else -> tr("未启动", "Stopped")
-                    }
-                    SettingsGroup(
-                        tr("后台虚拟屏（Android 14+）", "Background virtual display (Android 14+)"),
-                        footer = tr(
-                            "直接通过 DisplayManager 创建受信任独立虚拟屏，绕过厂商禁用 overlay_display_devices 的限制；需要开启并连接无线 ADB 或授权 Root。",
-                            "Creates an independent trusted VirtualDisplay via DisplayManager (bypasses OEM overlay_display_devices blocks). Requires Wireless ADB or authorized Root."
-                        )
-                    ) {
-                        SettingsRow(
-                            title = if (vdState.active) {
-                                tr("虚拟屏运行中", "Virtual display active")
-                            } else {
-                                tr("独立后台屏幕", "Off-screen virtual display")
-                            },
-                            subtitle = when {
-                                vdState.active -> buildString {
-                                    append("${vdState.width}×${vdState.height} @${vdState.dpi}dpi")
-                                    append(if (vdState.rustEncoder) " · Rust JPEG" else " · Android JPEG")
-                                    if (vdState.topComponent.isNotBlank()) append("\n${vdState.topComponent}")
-                                }
-                                !vdState.lastError.isNullOrBlank() -> vdState.lastError
-                                else -> tr("启动后 Agent 可在后台独立打开和操作应用", "Lets the agent launch and control apps off-screen")
-                            },
-                            icon = Icons.Rounded.ScreenSearchDesktop,
-                            showChevron = false,
-                            trailing = { StatusPill(vdLabel, vdTone, showDot = true) }
-                        )
-                        Column(
-                            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                tr("分辨率预设", "Resolution preset"),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                VirtualDisplayResolutionPreset.entries.forEach { preset ->
-                                    FilterChip(
-                                        selected = settings.virtualDisplayPreset == preset,
-                                        enabled = !vdState.starting,
-                                        onClick = { vm.setVirtualDisplayPreset(preset) },
-                                        label = { Text(tr(preset.labelZh, preset.labelEn)) },
-                                        modifier = Modifier.testTag("vd_preset_${preset.name}")
-                                    )
-                                }
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!vdState.active) {
-                                    Button(
-                                        enabled = !vdState.starting && (settings.allowRootBridge || settings.allowAdbBridge),
-                                        onClick = { vm.openVirtualDisplay() }
-                                    ) {
-                                        if (vdState.starting) {
-                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        Text(tr("启动虚拟屏", "Start virtual display"))
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { vm.closeVirtualDisplay() },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                    ) { Text(tr("关闭虚拟屏", "Stop")) }
-                                    FilledTonalButton(onClick = { vm.sendVirtualDisplayKey("back") }) {
-                                        Text(tr("返回", "Back"))
-                                    }
-                                    FilledTonalButton(onClick = { vm.refreshVirtualDisplayFrame(skipUnchanged = false) }) {
-                                        Text(tr("刷新", "Refresh"))
-                                    }
-                                }
-                            }
-                            if (vdState.active) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = vdPkgDraft,
-                                        onValueChange = { vdPkgDraft = it },
-                                        singleLine = true,
-                                        label = { Text(tr("应用包名", "Package name")) },
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    FilledTonalButton(
-                                        enabled = vdPkgDraft.contains('.'),
-                                        onClick = { vm.launchAppOnVirtualDisplay(vdPkgDraft.trim()) }
-                                    ) { Text(tr("打开", "Launch")) }
-                                }
-                                val previewBmp = remember(vdFrame?.timestampMs) {
-                                    vdFrame?.jpegBytes?.let { bytes ->
-                                        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(vdState.width.toFloat() / vdState.height.toFloat())
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .pointerInput(vdState.width, vdState.height) {
-                                            detectTapGestures { offset ->
-                                                if (size.width > 0 && size.height > 0) {
-                                                    val vx = (offset.x / size.width) * vdState.width
-                                                    val vy = (offset.y / size.height) * vdState.height
-                                                    vm.tapOnVirtualDisplay(vx, vy)
-                                                }
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (previewBmp != null) {
-                                        Image(
-                                            bitmap = previewBmp,
-                                            contentDescription = tr("后台虚拟屏实时预览（点击可操控）", "Live virtual display preview (tap to interact)"),
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            tr("等待虚拟屏渲染首帧，点击上方「打开」启动一个应用试试", "Waiting for first frame; launch an app above to render"),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+
+            // 4. Accessibility Service
             item {
                 SettingsGroup(
                     tr("无障碍服务", "Accessibility service"),
@@ -456,9 +587,10 @@ fun DeviceBridgeScreen(
                     )
                 ) {
                     SettingsRow(
-                        title = tr("DSHN Device Bridge", "DSHN Device Bridge"),
+                        title = "DSHN Device Bridge",
                         subtitle = if (accConnected) tr("服务已连接", "Service connected") else tr("服务未开启", "Service not enabled"),
                         icon = Icons.Rounded.TouchApp,
+                        iconTint = if (accConnected) semantic.success else MaterialTheme.colorScheme.primary,
                         showChevron = false,
                         trailing = {
                             StatusPill(
@@ -469,27 +601,35 @@ fun DeviceBridgeScreen(
                         }
                     )
                     Row(
-                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilledTonalButton(onClick = { openAccessibilitySettings(ctx) }) { Text(tr("打开无障碍设置", "Accessibility settings")) }
-                        OutlinedButton(onClick = { openAppDetails(ctx) }) { Text(tr("应用信息", "App info")) }
+                        FilledTonalButton(
+                            onClick = { openAccessibilitySettings(ctx) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text(tr("打开无障碍设置", "Accessibility settings")) }
+                        OutlinedButton(
+                            onClick = { openAppDetails(ctx) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text(tr("应用信息", "App info")) }
                     }
                 }
             }
+
+            // 5. Wireless ADB (PC-free pairing)
             item {
                 val pairingEndpoints = endpoints.filter { it.serviceType == WirelessAdbClient.SERVICE_PAIRING }
                 val connectEndpoints = endpoints.filter { it.serviceType != WirelessAdbClient.SERVICE_PAIRING }
                 val pairingBusy = pairing.stage == AdbPairingStage.PAIRING || pairing.stage == AdbPairingStage.CONNECTING
                 val pairingTone = when (pairing.stage) {
                     AdbPairingStage.PAIRED_AND_CONNECTED -> PillTone.SUCCESS
-                    AdbPairingStage.PAIRED_ONLY -> PillTone.INFO
+                    AdbPairingStage.PAIRED_ONLY,
                     AdbPairingStage.SEARCHING,
                     AdbPairingStage.PAIRING_SERVICE_FOUND,
                     AdbPairingStage.PAIRING,
                     AdbPairingStage.CONNECTING -> PillTone.INFO
                     AdbPairingStage.ERROR -> PillTone.ERROR
-                    AdbPairingStage.IDLE -> PillTone.NEUTRAL
+                    AdbPairingStage.IDLE -> if (probe.authorized) PillTone.SUCCESS else PillTone.NEUTRAL
                 }
                 val pairingBadge = when (pairing.stage) {
                     AdbPairingStage.SEARCHING -> tr("监听中", "Listening")
@@ -532,7 +672,7 @@ fun DeviceBridgeScreen(
                         }
                     )
                     Column(
-                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         FlowRow(
@@ -542,6 +682,7 @@ fun DeviceBridgeScreen(
                             if (pairing.serviceRunning) {
                                 OutlinedButton(
                                     onClick = { vm.stopAdbPairingNotificationListener(ctx) },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("bridge_adb_stop_pairing_listener")
                                 ) { Text(tr("停止配对监听", "Stop listener")) }
                             } else {
@@ -553,11 +694,13 @@ fun DeviceBridgeScreen(
                                             vm.startAdbPairingNotificationListener(ctx)
                                         }
                                     },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("bridge_adb_start_pairing_listener")
                                 ) { Text(tr("开启配对通知监听", "Start pairing listener")) }
                             }
                             FilledTonalButton(
                                 onClick = { openDeveloperOptions(ctx) },
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("bridge_open_dev_options")
                             ) { Text(tr("打开开发者选项", "Developer options")) }
                             TextButton(onClick = { showManualPairing = !showManualPairing }) {
@@ -566,7 +709,7 @@ fun DeviceBridgeScreen(
                         }
 
                         if (showManualPairing || pairingEndpoints.isNotEmpty()) {
-                            SettingsDivider()
+                            HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.7f))
                             Text(
                                 tr("分屏 / 手动配对（输入配对端口与 6 位配对码）", "Split-screen / manual pairing"),
                                 style = MaterialTheme.typography.labelLarge
@@ -616,6 +759,7 @@ fun DeviceBridgeScreen(
                             }
                             Button(
                                 enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
+                                shape = RoundedCornerShape(12.dp),
                                 onClick = {
                                     val (h, p) = parseHostPort(pairingEndpointDraft)
                                     vm.pairWirelessAdb(h, p, pairingCodeDraft)
@@ -634,7 +778,7 @@ fun DeviceBridgeScreen(
                             }
                         }
 
-                        SettingsDivider()
+                        HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.7f))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = endpointDraft,
@@ -649,6 +793,7 @@ fun DeviceBridgeScreen(
                             )
                             Button(
                                 enabled = endpointDraft.contains(':') && !probe.probing,
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("bridge_adb_connect_button"),
                                 onClick = {
                                     val (host, port) = parseHostPort(endpointDraft)
@@ -674,11 +819,12 @@ fun DeviceBridgeScreen(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         endpointDraft = "${ep.host}:${ep.port}"
                                         vm.testAdbConnection(ep.host, ep.port, settings.adbTransportMode)
                                     }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.Wifi, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -693,6 +839,8 @@ fun DeviceBridgeScreen(
                     }
                 }
             }
+
+            // 6. Root Authorization
             item {
                 val (rootText, rootTone) = when (rootAuth.status) {
                     RootAuthStatus.AUTHORIZED -> tr("已授权", "Authorized") to PillTone.SUCCESS
@@ -722,11 +870,12 @@ fun DeviceBridgeScreen(
                         showChevron = false,
                         trailing = { StatusPill(rootText, rootTone, showDot = true) }
                     )
-                    Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (rootAuthorized) {
                                 OutlinedButton(
                                     onClick = { vm.revokeRootAuthorization() },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("bridge_root_revoke_button"),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                                 ) { Text(tr("撤销授权", "Revoke")) }
@@ -734,6 +883,7 @@ fun DeviceBridgeScreen(
                                 Button(
                                     onClick = { vm.requestRootAuthorization() },
                                     enabled = !rootAuthorizing,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("bridge_root_request_button")
                                 ) {
                                     if (rootAuthorizing) {
@@ -791,8 +941,10 @@ fun DeviceBridgeScreen(
                     }
                 }
             }
+
+            // 7. Recent Device Activity Audit Log
             item {
-                SettingsGroup(tr("最近的设备操作记录", "Recent device activity")) {
+                SettingsGroup(tr("最近审计记录", "Recent device activity")) {
                     if (audit.isEmpty()) {
                         Text(
                             tr("暂无记录", "Nothing yet"),
@@ -809,10 +961,21 @@ fun DeviceBridgeScreen(
                             "allow" in d -> PillTone.SUCCESS
                             else -> PillTone.NEUTRAL
                         }
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${e.tool} · ${e.summary}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(timeFmt.format(Date(e.timestampMs)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${e.tool} · ${e.summary}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    timeFmt.format(Date(e.timestampMs)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Spacer(Modifier.width(8.dp))
                             StatusPill(e.decision, tone)
@@ -821,7 +984,7 @@ fun DeviceBridgeScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
                         if (audit.isNotEmpty()) TextButton(onClick = { confirmClearAudit = true }) { Text(tr("清空", "Clear")) }
@@ -878,17 +1041,27 @@ fun DeviceBridgeScreen(
 }
 
 @Composable
+private fun shortPresetLabel(preset: VirtualDisplayResolutionPreset): String = when (preset) {
+    VirtualDisplayResolutionPreset.COMPACT_540P -> "540p"
+    VirtualDisplayResolutionPreset.STANDARD_720P -> "720p"
+    VirtualDisplayResolutionPreset.HD_900P -> "900p"
+    VirtualDisplayResolutionPreset.FHD_1080P -> "1080p"
+    VirtualDisplayResolutionPreset.LANDSCAPE_720P -> tr("横屏", "Wide")
+}
+
+@Composable
 private fun PolicyOption(selected: Boolean, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(8.dp))
         Column {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
